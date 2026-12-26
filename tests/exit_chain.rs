@@ -1,10 +1,10 @@
 //! THE EXIT CHAIN, held at the binary (ledger 748): the two ways a running
-//! `skeleton` is asked to stop both end the process with exit code 0.
+//! `write` is asked to stop both end the process with exit code 0.
 //!
 //! **ADD THE IN-FLIGHT CASE WITH THE MODULE'S FIRST RPC.** yadgarhq/task's copy
 //! of this file holds a third case: a call in flight when SIGTERM arrives still
 //! gets its answer (yaadgaar #318). It is the only case that sees the drain,
-//! and it needs an RPC to hold open, which the skeleton does not serve. Copy
+//! and it needs an RPC to hold open, which the write does not serve. Copy
 //! it from yadgarhq/task's `tests/exit_chain.rs` when the first RPC lands.
 //!
 //! The library tests prove the parts — `yadgar-lifecycle` that a signal resolves

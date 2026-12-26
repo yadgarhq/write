@@ -44,17 +44,17 @@ that is true by default, and that is why no check sits behind it.
 
 CALL IT WITH A DICT:
 
-  {{- include "skeleton.require-api" (dict
+  {{- include "write.require-api" (dict
         "context"    $
         "apiVersion" "keda.sh/v1alpha1"
         "operator"   "KEDA"
         "toggle"     "autoscaling.enabled") }}
 */}}
-{{- define "skeleton.require-api" -}}
+{{- define "write.require-api" -}}
 {{- $context := .context -}}
 {{- if not ($context.Capabilities.APIVersions.Has .apiVersion) -}}
 {{- fail (printf (join "" (list
-      "skeleton: this render needs the API %s, which %s provides, and the target does not have it. "
+      "write: this render needs the API %s, which %s provides, and the target does not have it. "
       "%s is true, and that is what asked for it. Install %s in the target cluster, or set %s false. "
       "If you are rendering offline: helm does not populate .Capabilities.APIVersions with "
       "CRD-backed groups from anywhere but a live cluster, so pass --api-versions %s to render this."))

@@ -74,7 +74,7 @@ spec:
       # cannot be granted a permission without granting it to all of them.
       serviceAccountName: {{ .Chart.Name }}
       # NO SERVICE ACCOUNT TOKEN IN THIS POD. This binary calls no Kubernetes
-      # API: it serves gRPC, dials `skeleton-db`, and reads its configuration from
+      # API: it serves gRPC, dials `write-db`, and reads its configuration from
       # environment variables and mounted files. Mounting a token it does not
       # use hands a credential to anything that reaches the filesystem.
       #
@@ -189,16 +189,16 @@ spec:
             - name: grpc
               containerPort: 50052
           env:
-            - name: SKELETON_DB_HOST
-              value: {{ .Values.skeletonDb.host | quote }}
-            - name: SKELETON_DB_PORT
-              value: {{ .Values.skeletonDb.port | int64 | quote }}
+            - name: WRITE_DB_HOST
+              value: {{ .Values.writeDb.host | quote }}
+            - name: WRITE_DB_PORT
+              value: {{ .Values.writeDb.port | int64 | quote }}
             # NO COMPILED-IN DEFAULT (ADR-0569, ADR-0925 Q-C1): the binary refuses
-            # an unset value, so this renders from `skeletonDb.requestTimeoutSeconds`
+            # an unset value, so this renders from `writeDb.requestTimeoutSeconds`
             # unconditionally. Bounded 14..=59 in `values.schema.json`; default 14
             # (ADR-1006: below the gateway's 16 for this hop).
-            - name: SKELETON_DB_REQUEST_TIMEOUT_SECONDS
-              value: {{ .Values.skeletonDb.requestTimeoutSeconds | quote }}
+            - name: WRITE_DB_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.writeDb.requestTimeoutSeconds | quote }}
             # STATED HERE BECAUSE THE BINARY NO LONGER CARRIES A DEFAULT
             # (ADR-0569). Both used to fall back to a compiled-in value when
             # unset; that fallback is gone, so a value it renders nowhere is a
@@ -226,62 +226,62 @@ spec:
               value: {{ $limits.maxHeaderListBytes | int64 | quote }}
             - name: LISTEN_MAX_CONNECTION_AGE_SECS
               value: {{ $limits.maxConnectionAgeSeconds | int64 | quote }}
-            # THE HOP TO skeleton-db, which LISTEN_TLS_ENABLED below says nothing
+            # THE HOP TO write-db, which LISTEN_TLS_ENABLED below says nothing
             # about: that one describes this pod's own listener.
             #
-            # RENDERED UNCONDITIONALLY, NEVER BEHIND `skeletonDb.tls.enabled`
+            # RENDERED UNCONDITIONALLY, NEVER BEHIND `writeDb.tls.enabled`
             # (ADR-0845, C-SVb). The binary refuses to boot when
-            # SKELETON_DB_TLS_ENABLED is absent or empty rather than defaulting to
+            # WRITE_DB_TLS_ENABLED is absent or empty rather than defaulting to
             # cleartext, so a chart that withheld this variable under an `if`
             # would leave every deployment that has not cut over refusing to
             # boot instead of dialling cleartext as before.
             # `templates/render-checks.yaml` (K-1) is this value's named
             # refusal; the `kindIs "map"` guard here only keeps a malformed
-            # `skeletonDb.tls` from raising a bare Go template error before that
+            # `writeDb.tls` from raising a bare Go template error before that
             # refusal is reached.
-            - name: SKELETON_DB_TLS_ENABLED
-              value: {{ ternary "1" "0" (and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled) | quote }}
-            {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled }}
+            - name: WRITE_DB_TLS_ENABLED
+              value: {{ ternary "1" "0" (and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled) | quote }}
+            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled }}
             # A PATH, never an issuer-specific resource (D80). cert-manager
             # writes this file in the reference deployment and a hand-assembled
             # Secret writes it anywhere else; neither the chart nor the binary
             # can tell the difference, which is the point.
-            - name: SKELETON_DB_TLS_CA_FILE
-              value: /var/run/config/skeleton-db-ca/ca.pem
+            - name: WRITE_DB_TLS_CA_FILE
+              value: /var/run/config/write-db-ca/ca.pem
             {{- end }}
-            {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled .Values.skeletonDb.tls.clientCertSecret }}
+            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled .Values.writeDb.tls.clientCertSecret }}
             # WHO THIS SERVICE SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516),
             # and a THIRD direction beside the two others in this file.
-            # LISTEN_TLS_* is what skeleton serves; SKELETON_DB_TLS_CA_FILE is how skeleton
-            # verifies skeleton-db; these two are what skeleton PRESENTS so skeleton-db can
+            # LISTEN_TLS_* is what write serves; WRITE_DB_TLS_CA_FILE is how write
+            # verifies write-db; these two are what write PRESENTS so write-db can
             # authenticate the caller.
             #
             # RENDERED ONLY WHEN A SECRET IS NAMED, and
-            # `skeletonDb.tls.clientCertSecret` is EMPTY by default. So turning
-            # `skeletonDb.tls.enabled` on encrypts the hop and presents no identity,
+            # `writeDb.tls.clientCertSecret` is EMPTY by default. So turning
+            # `writeDb.tls.enabled` on encrypts the hop and presents no identity,
             # exactly as before; naming the Secret is a second, separately
             # revertible lever. The binary refuses one path without the other, so
             # the two are rendered together or not at all.
             #
             # PATHS, never an issuer-specific resource (D80), for the reason
-            # given on SKELETON_DB_TLS_CA_FILE above.
-            - name: SKELETON_DB_TLS_CLIENT_CERT_FILE
+            # given on WRITE_DB_TLS_CA_FILE above.
+            - name: WRITE_DB_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
-            - name: SKELETON_DB_TLS_CLIENT_KEY_FILE
+            - name: WRITE_DB_TLS_CLIENT_KEY_FILE
               value: /var/run/secrets/client-cert/client.key
             {{- end }}
-            {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.domain }}
+            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.domain }}
             # Only when the certificate names something other than the Service.
-            # Unset means "verify against skeletonDb.host", which is what makes a
+            # Unset means "verify against writeDb.host", which is what makes a
             # certificate issued for the Service name work while the balancer
             # dials pod addresses.
-            - name: SKELETON_DB_TLS_DOMAIN
-              value: {{ .Values.skeletonDb.tls.domain | quote }}
+            - name: WRITE_DB_TLS_DOMAIN
+              value: {{ .Values.writeDb.tls.domain | quote }}
             {{- end }}
             # THE OTHER DIRECTION: what a caller reaching THIS service gets.
             #
             # RENDERED UNCONDITIONALLY, NEVER BEHIND `tls.enabled` (ADR-0845,
-            # C-SVb), for the same reason as SKELETON_DB_TLS_ENABLED above: the
+            # C-SVb), for the same reason as WRITE_DB_TLS_ENABLED above: the
             # binary refuses absence rather than defaulting to cleartext, so
             # withholding this under an `if` would leave every deployment that
             # has not cut over refusing to boot. `templates/render-checks.yaml`
@@ -330,7 +330,7 @@ spec:
             - name: LISTEN_TLS_CLIENT_CA_FILE
               value: /var/run/config/client-ca/ca.crt
             {{- end }}
-          # This service does NOT wait for skeleton-db before listening, so the port
+          # This service does NOT wait for write-db before listening, so the port
           # opening means "process up", not "dependency healthy" — deliberately.
           # Blocking startup on a -db that is still migrating would turn one
           # module's slow boot into a cascading outage, and a pod stuck in
@@ -473,12 +473,12 @@ spec:
           volumeMounts:
             # THE CONFIGURATION REPOSITORY'S SHARED CONFIGMAP (ADR-0569,
             # ADR-0570, step 2a): the knobs every service reads. This service's
-            # own document, `chart/config/skeleton.yaml`, held zero knobs and had
+            # own document, `chart/config/write.yaml`, held zero knobs and had
             # zero readers, so the mount that named it carried nothing and is
             # deleted here. ADR-0740 keeps a document in `yadgarhq/config` only
-            # when MORE THAN ONE service reads it — `skeleton.yaml` never cleared
+            # when MORE THAN ONE service reads it — `write.yaml` never cleared
             # that bar even at one reader, because it had none. `config` still
-            # renders the now-unmounted `skeleton` ConfigMap as of this PR; dropping
+            # renders the now-unmounted `write` ConfigMap as of this PR; dropping
             # the empty document itself is a separate, following pull request.
             #
             # DIRECTORIES, NEVER `subPath`. A subPath mount is copied once at
@@ -496,21 +496,21 @@ spec:
             - name: config-shared
               mountPath: /etc/yadgar/config/shared
               readOnly: true
-            {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled }}
+            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled }}
             # A DIRECTORY MOUNT, never subPath. A subPath mount is a one-time
             # copy that kubelet never refreshes, so the bundle would freeze at
             # whatever it was when the pod started and a rotated authority would
             # never reach this process.
-            - name: skeleton-db-ca
-              mountPath: /var/run/config/skeleton-db-ca
+            - name: write-db-ca
+              mountPath: /var/run/config/write-db-ca
               readOnly: true
             {{- end }}
-            {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled .Values.skeletonDb.tls.clientCertSecret }}
+            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled .Values.writeDb.tls.clientCertSecret }}
             # A DIRECTORY MOUNT, never subPath — and here the rule is at its most
             # expensive to break. A subPath mount is a one-time copy kubelet
             # never refreshes, so a renewed CLIENT certificate would never reach
             # this process; ADR-0516 makes that an expired leaf that STOPS the
-            # hop to skeleton-db rather than one that merely weakens it. The rotation
+            # hop to write-db rather than one that merely weakens it. The rotation
             # watcher only works because this is a directory.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -538,15 +538,15 @@ spec:
         - name: config-shared
           configMap:
             name: shared
-        {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled }}
-        - name: skeleton-db-ca
+        {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled }}
+        - name: write-db-ca
           secret:
-            secretName: {{ required "skeletonDb.tls.caSecret holds the CA bundle skeleton-db is verified against and must be set whenever skeletonDb.tls.enabled is; see the chart's values.yaml" .Values.skeletonDb.tls.caSecret }}
+            secretName: {{ required "writeDb.tls.caSecret holds the CA bundle write-db is verified against and must be set whenever writeDb.tls.enabled is; see the chart's values.yaml" .Values.writeDb.tls.caSecret }}
             # OPTIONAL, and that is not laxity — it is which error the operator
             # gets. A required mount that cannot be satisfied leaves the pod in
             # ContainerCreating with a FailedMount event about a volume. An
             # optional one mounts an empty directory, the binary finds no file
-            # at SKELETON_DB_TLS_CA_FILE, and it exits at boot naming THAT PATH and
+            # at WRITE_DB_TLS_CA_FILE, and it exits at boot naming THAT PATH and
             # saying that TLS was asked for so cleartext is not the answer.
             # Neither starts; only one of them explains itself. There is no
             # third outcome in which this pod serves traffic over an
@@ -556,34 +556,34 @@ spec:
             # holds a PRIVATE KEY, and this pod has no business being able to
             # read it. Selecting a single key is what keeps it out, and it is
             # also what renames whatever the issuer called it to the `ca.pem`
-            # that SKELETON_DB_TLS_CA_FILE names.
+            # that WRITE_DB_TLS_CA_FILE names.
             items:
-              - key: {{ required "skeletonDb.tls.caSecretKey names the key inside skeletonDb.tls.caSecret that holds the CA bundle and must be set whenever skeletonDb.tls.enabled is; see the chart's values.yaml" .Values.skeletonDb.tls.caSecretKey | quote }}
+              - key: {{ required "writeDb.tls.caSecretKey names the key inside writeDb.tls.caSecret that holds the CA bundle and must be set whenever writeDb.tls.enabled is; see the chart's values.yaml" .Values.writeDb.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
-        {{- if and (kindIs "map" .Values.skeletonDb.tls) .Values.skeletonDb.tls.enabled .Values.skeletonDb.tls.clientCertSecret }}
+        {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled .Values.writeDb.tls.clientCertSecret }}
         - name: client-cert
           secret:
-            secretName: {{ .Values.skeletonDb.tls.clientCertSecret }}
+            secretName: {{ .Values.writeDb.tls.clientCertSecret }}
             # OPTIONAL, and it means the same thing it means on the CA above: the
             # process MUST NOT START without a usable identity once one has been
             # asked for, and optional is simply which error says so. A required
             # mount that cannot be satisfied leaves the pod in ContainerCreating
             # with a FailedMount event about a volume; an optional one mounts an
             # empty directory, the binary finds no file at
-            # SKELETON_DB_TLS_CLIENT_CERT_FILE, and `yadgar_dial::connect_tls`
+            # WRITE_DB_TLS_CLIENT_CERT_FILE, and `yadgar_dial::connect_tls`
             # refuses naming THAT PATH. Neither starts; only one explains itself.
-            # There is no third outcome in which this pod dials skeleton-db without
+            # There is no third outcome in which this pod dials write-db without
             # the identity it was told to present.
             optional: true
             # BOTH KEYS, because a certificate cannot be presented without the
             # key that proves it. This is this pod's OWN key, which is what makes
             # it different from the CA mount above — that one selects a single
-            # key precisely to keep skeleton-db's private key out of this pod.
+            # key precisely to keep write-db's private key out of this pod.
             items:
-              - key: {{ required "skeletonDb.tls.clientCertSecretKey names the key inside skeletonDb.tls.clientCertSecret that holds the client certificate and must be set whenever skeletonDb.tls.clientCertSecret is; see the chart's values.yaml" .Values.skeletonDb.tls.clientCertSecretKey | quote }}
+              - key: {{ required "writeDb.tls.clientCertSecretKey names the key inside writeDb.tls.clientCertSecret that holds the client certificate and must be set whenever writeDb.tls.clientCertSecret is; see the chart's values.yaml" .Values.writeDb.tls.clientCertSecretKey | quote }}
                 path: client.crt
-              - key: {{ required "skeletonDb.tls.clientKeySecretKey names the key inside skeletonDb.tls.clientCertSecret that holds the client private key and must be set whenever skeletonDb.tls.clientCertSecret is; see the chart's values.yaml" .Values.skeletonDb.tls.clientKeySecretKey | quote }}
+              - key: {{ required "writeDb.tls.clientKeySecretKey names the key inside writeDb.tls.clientCertSecret that holds the client private key and must be set whenever writeDb.tls.clientCertSecret is; see the chart's values.yaml" .Values.writeDb.tls.clientKeySecretKey | quote }}
                 path: client.key
         {{- end }}
         {{- if and (kindIs "map" .Values.tls) .Values.tls.enabled }}
@@ -614,7 +614,7 @@ spec:
         # `optional` or `required` (B-U5, ADR-0854), read from
         # LISTEN_TLS_CLIENT_CA_FILE. A PATH, never a PEM (D80).
         #
-        # NOT `optional: true`, unlike `serving-cert` and `skeleton-db-ca` above —
+        # NOT `optional: true`, unlike `serving-cert` and `write-db-ca` above —
         # and deliberately so (coordinator convention). Those two are
         # rendered whenever their PARENT toggle is on, so an adopter who
         # turned TLS on before issuing the certificate meets an expected,

@@ -176,14 +176,14 @@ fn off_drops_a_client_ca_named_beside_it() {
 }
 
 /// The prefix is what selects the variables, so the upstream's transport
-/// cannot configure the listener. `SKELETON_DB_TLS_*` is a real setting in this
+/// cannot configure the listener. `WRITE_DB_TLS_*` is a real setting in this
 /// process — [`crate::upstream`] reads it — which is what makes this worth
 /// pinning rather than obvious.
 #[test]
 fn the_upstreams_variables_do_not_configure_the_listener() {
     let vars = [
-        ("SKELETON_DB_TLS_ENABLED", "1"),
-        ("SKELETON_DB_TLS_CA_FILE", SENTINEL_CERT),
+        ("WRITE_DB_TLS_ENABLED", "1"),
+        ("WRITE_DB_TLS_CA_FILE", SENTINEL_CERT),
         // The bare, unprefixed names: if the lookup reached them this would
         // be TLS with client auth `required`.
         ("TLS_ENABLED", "1"),

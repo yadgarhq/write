@@ -11,14 +11,14 @@
 */}}
 {{- $clients := compact (.Values.networkPolicy.clients | default list) }}
 {{- if not $clients }}
-{{- fail "networkPolicy.enabled is true but networkPolicy.clients names no workload. This template refuses to render rather than emit a rule with an empty `from`, because an empty or missing `from` does NOT deny — the Kubernetes API defines it as matching ALL sources, so the rendered policy would open port 50052 to every pod in the cluster while still listing and describing as a control. Name the workloads that may reach skeleton (default: [gateway]), or set networkPolicy.enabled to false." }}
+{{- fail "networkPolicy.enabled is true but networkPolicy.clients names no workload. This template refuses to render rather than emit a rule with an empty `from`, because an empty or missing `from` does NOT deny — the Kubernetes API defines it as matching ALL sources, so the rendered policy would open port 50052 to every pod in the cluster while still listing and describing as a control. Name the workloads that may reach write (default: [gateway]), or set networkPolicy.enabled to false." }}
 {{- end }}
-# ONE INGRESS POLICY FOR `skeleton` (ledger 511, stage 4). It admits the module's
+# ONE INGRESS POLICY FOR `write` (ledger 511, stage 4). It admits the module's
 # gRPC callers on 50052 and, when a scrape source is named, Prometheus on 9090.
 # Everything else that reaches these pods is dropped.
 #
 # THIS IS ONE OF SIX COPIES OF ONE TEMPLATE. The canonical copy is held in
-# `yadgarhq/iam`; `iam-db`, `skeleton`, `skeleton-db`, `project` and `project-db` each
+# `yadgarhq/iam`; `iam-db`, `write`, `write-db`, `project` and `project-db` each
 # carry their own, differing only in the port and the default client list;
 # the comments here are the shared reasoning and are not re-derived per chart.
 #
@@ -40,7 +40,7 @@
 #
 # NO EGRESS RULE, AND `policyTypes` IS WRITTEN OUT. Module egress policies are
 # declined: nothing here constrains this pod's own outbound traffic to
-# skeleton-db or kube-dns. `policyTypes: [Ingress]` is stated rather than inferred
+# write-db or kube-dns. `policyTypes: [Ingress]` is stated rather than inferred
 # because an omitted `policyTypes` derives the type set from which rule blocks
 # happen to be present — behaviour that changes when somebody adds a block, and
 # exactly the kind of implicit rule that makes a policy hard to reason about a
@@ -87,7 +87,7 @@ metadata:
   labels:
     app: {{ .Chart.Name }}
 spec:
-  # WHOSE INGRESS THIS GOVERNS. `app: skeleton` is exactly what this chart's Service
+  # WHOSE INGRESS THIS GOVERNS. `app: write` is exactly what this chart's Service
   # selects, so the policy and the Service cannot come to cover different pods.
   # A typo here produces a policy that is accepted, listed and described while
   # matching NO pod — everything keeps working and nothing is protected, which

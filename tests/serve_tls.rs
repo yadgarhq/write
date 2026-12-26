@@ -2,7 +2,7 @@
 //!
 //! **A test that only shows "TLS was configured" passes against the broken
 //! version of this change**, so nothing here inspects configuration. Every case
-//! stands up this service's own listener through [`yadgar_skeleton::serve::builder`]
+//! stands up this service's own listener through [`yadgar_write::serve::builder`]
 //! — the single function `main` builds its server with — and asks whether a
 //! request survived the transport.
 //!
@@ -52,7 +52,7 @@ use tokio_stream::wrappers::TcpListenerStream;
 use tonic::codegen::{http, Service};
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity};
 
-use yadgar_skeleton::serve::{self, ServeTlsError, ServerTls};
+use yadgar_write::serve::{self, ServeTlsError, ServerTls};
 
 /// The name the test certificates are issued for, and the name the rig listens
 /// on.
@@ -76,11 +76,11 @@ impl Pki {
     /// A `clientAuth` leaf this authority issued: what a caller presents.
     fn client_leaf(&self) -> ClientLeaf {
         let key = KeyPair::generate().unwrap();
-        let mut params = CertificateParams::new(vec!["skeleton-caller".to_string()]).unwrap();
+        let mut params = CertificateParams::new(vec!["write-caller".to_string()]).unwrap();
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         params
             .distinguished_name
-            .push(DnType::CommonName, "skeleton-caller");
+            .push(DnType::CommonName, "write-caller");
         let cert = params.signed_by(&key, &self.ca).unwrap();
         ClientLeaf {
             cert_pem: cert.pem(),
@@ -97,7 +97,7 @@ fn pki(san: &str) -> Pki {
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     ca_params
         .distinguished_name
-        .push(DnType::CommonName, "yadgar-skeleton test authority");
+        .push(DnType::CommonName, "yadgar-write test authority");
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
     let key = KeyPair::generate().unwrap();
@@ -150,7 +150,7 @@ fn run_id() -> u128 {
 fn unique_name() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     format!(
-        "yadgar-skeleton-{}-{}-{}.pem",
+        "yadgar-write-{}-{}-{}.pem",
         std::process::id(),
         run_id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
@@ -551,7 +551,7 @@ async fn an_unconfigured_listener_still_serves_cleartext() {
 async fn a_certificate_that_cannot_be_read_refuses_the_boot() {
     let p = pki(SERVED_NAME);
     let key = TempPem::with(&p.key_pem);
-    let missing = std::env::temp_dir().join("yadgar-skeleton-no-such-cert-6a19f4.pem");
+    let missing = std::env::temp_dir().join("yadgar-write-no-such-cert-6a19f4.pem");
 
     let tls = serve_tls(&missing, key.path());
     let error =
@@ -562,7 +562,7 @@ async fn a_certificate_that_cannot_be_read_refuses_the_boot() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("yadgar-skeleton-no-such-cert-6a19f4.pem"),
+        message.contains("yadgar-write-no-such-cert-6a19f4.pem"),
         "the message must name the file that was wrong"
     );
 }
@@ -573,7 +573,7 @@ async fn a_certificate_that_cannot_be_read_refuses_the_boot() {
 async fn a_private_key_that_cannot_be_read_refuses_the_boot() {
     let p = pki(SERVED_NAME);
     let cert = TempPem::with(&p.cert_pem);
-    let missing = std::env::temp_dir().join("yadgar-skeleton-no-such-key-2f80bd.pem");
+    let missing = std::env::temp_dir().join("yadgar-write-no-such-key-2f80bd.pem");
 
     let tls = serve_tls(cert.path(), &missing);
     let error =
@@ -584,7 +584,7 @@ async fn a_private_key_that_cannot_be_read_refuses_the_boot() {
     );
     let message = error.to_string();
     assert!(
-        message.contains("yadgar-skeleton-no-such-key-2f80bd.pem"),
+        message.contains("yadgar-write-no-such-key-2f80bd.pem"),
         "the message must name the file that was wrong"
     );
 }

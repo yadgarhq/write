@@ -12,11 +12,11 @@
 # that renders or lints offline with no override would refuse every such
 # render for a contract it was never told about.
 #
-# tls.enabled, skeletonDb.tls.enabled: ADR-0845 deleted the binary's compiled-in
-# default for both `LISTEN_TLS_ENABLED` and `SKELETON_DB_TLS_ENABLED`, and
+# tls.enabled, writeDb.tls.enabled: ADR-0845 deleted the binary's compiled-in
+# default for both `LISTEN_TLS_ENABLED` and `WRITE_DB_TLS_ENABLED`, and
 # `chart/values.schema.json` marks both `required` to match. `true` is chosen
 # over `false` for both because it is the NEUTRAL choice for every other gate
-# in this file: `tls.certSecret` and `skeletonDb.tls.caSecret` already ship real
+# in this file: `tls.certSecret` and `writeDb.tls.caSecret` already ship real
 # Secret names in `chart/values.yaml` regardless of these flags, so turning
 # TLS on costs nothing else to coalesce, and it is the shape every offline
 # render in the estate is measured against (the card's own golden render,
@@ -31,6 +31,6 @@
 tls:
   enabled: true
   clientAuth: "off"
-skeletonDb:
+writeDb:
   tls:
     enabled: true

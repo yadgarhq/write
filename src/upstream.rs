@@ -1,14 +1,14 @@
-//! Connecting to `skeleton-db`, this module's twin.
+//! Connecting to `write-db`, this module's twin.
 //!
 //! Kept separate from [`yadgar_dial`] deliberately: the crate is the generic
 //! channel-balancing mechanism (D23) — it knows about `SocketAddr`s and DNS, and
 //! nothing about which module it is balancing for. This is the thin,
-//! module-specific wiring on top: `skeleton-db`'s env-configured host, port and
+//! module-specific wiring on top: `write-db`'s env-configured host, port and
 //! transport, named the way `main.rs` expects.
 //!
 //! # TLS
 //!
-//! **NO COMPILED-IN DEFAULT (ADR-0845).** `SKELETON_DB_TLS_ENABLED` must be exactly
+//! **NO COMPILED-IN DEFAULT (ADR-0845).** `WRITE_DB_TLS_ENABLED` must be exactly
 //! "1" or "0"; absent, empty or any other value refuses the boot rather than
 //! guessing cleartext. This used to be opt-in — anything but "1" dialled in
 //! cleartext — until ADR-0845 found that an unset variable and a typo both
@@ -36,7 +36,7 @@
 //! NetworkPolicy as EQUAL controls — but only on a hop where both sides hold a
 //! leaf this deployment issued AND verifies. The server side is lifted into
 //! `yadgar-lifecycle`'s `ServerTls` (B-U4, ADR-0846), whose `client_ca_root`
-//! verifies a caller's certificate. `skeleton-db` verifies the one this module
+//! verifies a caller's certificate. `write-db` verifies the one this module
 //! presents once its own B-U5 adoption lands AND its `tls.clientAuth` is
 //! `required` (`off` checks nothing; `optional` accepts a caller presenting
 //! none). Until then the NetworkPolicy is the only ENFORCED control on this
@@ -83,9 +83,9 @@ use yadgar_dial::{BalanceError, RequestTimeoutError, TlsOptions};
 ///
 /// Built from a PREFIX rather than written out five times, so the naming stays
 /// mechanical: `<PREFIX>_TLS_ENABLED`, `<PREFIX>_TLS_CA_FILE`, `<PREFIX>_TLS_DOMAIN`,
-/// `<PREFIX>_TLS_CLIENT_CERT_FILE` and `<PREFIX>_TLS_CLIENT_KEY_FILE`. This service has one upstream, `SKELETON_DB`; the gateway
+/// `<PREFIX>_TLS_CLIENT_CERT_FILE` and `<PREFIX>_TLS_CLIENT_KEY_FILE`. This service has one upstream, `WRITE_DB`; the gateway
 /// has two, and uses the identical shape for both.
-pub const SKELETON_DB: &str = "SKELETON_DB";
+pub const WRITE_DB: &str = "WRITE_DB";
 
 /// What a deployment got wrong about the transport, before anything is dialled.
 #[derive(Debug, thiserror::Error)]
@@ -95,7 +95,7 @@ pub enum TlsConfigError {
          compiled-in default, so this service cannot guess whether to dial over TLS: leaving \
          it unset or empty is refused exactly like any other value outside the two it accepts. \
          Write \"1\" to dial over TLS or \"0\" to dial in cleartext. The chart renders this \
-         from `skeletonDb.tls.enabled`."
+         from `writeDb.tls.enabled`."
     )]
     EnabledNotBoolean(&'static str, String),
 
@@ -314,9 +314,9 @@ impl UpstreamTls {
     }
 }
 
-/// Connect to `skeleton-db` and return a load-balanced [`Channel`].
+/// Connect to `write-db` and return a load-balanced [`Channel`].
 ///
-/// `skeleton-db`'s Service is headless (D23), so this goes through `yadgar_dial` —
+/// `write-db`'s Service is headless (D23), so this goes through `yadgar_dial` —
 /// one long-lived HTTP/2 connection per pod, re-resolved every 5s — rather than
 /// a plain single-endpoint `Endpoint::connect`.
 ///
@@ -338,15 +338,15 @@ pub async fn connect(
     }
 }
 
-/// The environment variable that bounds how long one request to `skeleton-db` may wait
+/// The environment variable that bounds how long one request to `write-db` may wait
 /// for a peer that is connected and never replies (ADR-0925 Q-C1).
-pub const REQUEST_TIMEOUT: &str = "SKELETON_DB_REQUEST_TIMEOUT_SECONDS";
+pub const REQUEST_TIMEOUT: &str = "WRITE_DB_REQUEST_TIMEOUT_SECONDS";
 
 /// The chart key that renders [`REQUEST_TIMEOUT`]. Named, not derived, for the
 /// reason [`CHART_KEY`] is.
-pub const REQUEST_TIMEOUT_CHART_KEY: &str = "skeletonDb.requestTimeoutSeconds";
+pub const REQUEST_TIMEOUT_CHART_KEY: &str = "writeDb.requestTimeoutSeconds";
 
-/// The request timeout for the `skeleton-db` hop, read through `lookup`.
+/// The request timeout for the `write-db` hop, read through `lookup`.
 ///
 /// **NO COMPILED-IN DEFAULT (ADR-0569, ADR-0925 Q-C1).** `yadgar_dial` refuses
 /// an unset or empty value, a non-integer, and anything outside

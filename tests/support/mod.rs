@@ -1,4 +1,4 @@
-//! Running the REAL `yadgar-skeleton` binary the way a pod runs it: with
+//! Running the REAL `yadgar-write` binary the way a pod runs it: with
 //! `/etc/yadgar/config/shared/shared.yaml` mounted, as the only file it reads
 //! from a fixed path (ledger 748).
 //!
@@ -39,7 +39,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// The binary under test.
-pub const BIN: &str = env!("CARGO_BIN_EXE_yadgar-skeleton");
+pub const BIN: &str = env!("CARGO_BIN_EXE_yadgar-write");
 
 /// The rotation schedule every run is given: poll each second, no splay. A
 /// rewrite is therefore noticed within one second and acted on at once.
@@ -68,21 +68,21 @@ exec "$2""#;
 /// deployment, with loopback addresses.
 ///
 /// Port 0 on both listeners, because the cases in a target run in parallel.
-/// `SKELETON_DB_HOST` is an address rather than a name, so no case depends on DNS:
+/// `WRITE_DB_HOST` is an address rather than a name, so no case depends on DNS:
 /// the dial is lazy (ADR-0532), so nothing needs to answer on it. Both
 /// `*_TLS_ENABLED` are stated as `"0"` rather than left absent.
 pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("SKELETON_DB_HOST", "127.0.0.1"),
-        ("SKELETON_DB_PORT", "50051"),
+        ("WRITE_DB_HOST", "127.0.0.1"),
+        ("WRITE_DB_PORT", "50051"),
         ("LISTEN", "127.0.0.1:0"),
         ("METRICS_LISTEN", "127.0.0.1:0"),
         ("LISTEN_TLS_ENABLED", "0"),
         // REQUIRED with no default (ADR-0854, B-U5), at `off` exactly as
         // `chart/ci/values.yaml` states it.
         ("LISTEN_TLS_CLIENT_AUTH", "off"),
-        ("SKELETON_DB_TLS_ENABLED", "0"),
-        ("SKELETON_DB_REQUEST_TIMEOUT_SECONDS", "14"),
+        ("WRITE_DB_TLS_ENABLED", "0"),
+        ("WRITE_DB_REQUEST_TIMEOUT_SECONDS", "14"),
         // THE LISTENER'S PROTOCOL LIMITS (ADR-1006): required, no compiled-in
         // default, at the `server.limits` defaults `chart/values.yaml` ships.
         // Without them every case here would be a refused boot.
@@ -190,8 +190,8 @@ impl Booted {
     /// Wait for the boot to reach the line `boot::serve_until_drained` logs
     /// once the signal handlers are armed and the server is spawned.
     pub fn wait_until_listening(&mut self) {
-        self.wait_for_line("the \"skeleton listening\" line", BOOT_DEADLINE, |l| {
-            l.contains("\"skeleton listening\"")
+        self.wait_for_line("the \"write listening\" line", BOOT_DEADLINE, |l| {
+            l.contains("\"write listening\"")
         });
     }
 
@@ -302,7 +302,7 @@ pub fn describe(status: Option<ExitStatus>) -> String {
 fn fresh_root() -> PathBuf {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let root = std::env::temp_dir().join(format!(
-        "yadgar-skeleton-exit-chain-{}-{}",
+        "yadgar-write-exit-chain-{}-{}",
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));

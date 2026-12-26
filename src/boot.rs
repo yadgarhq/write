@@ -3,7 +3,7 @@
 //!
 //! **A BINARY-ONLY MODULE, and that is the point of the file rather than an
 //! accident of where it sits.** `lib.rs` does not declare it, so nothing here
-//! joins `yadgar_skeleton`'s public surface; `main.rs` reaches it as `mod boot;`
+//! joins `yadgar_write`'s public surface; `main.rs` reaches it as `mod boot;`
 //! and the crate root's own `env_required` reaches back the other way.
 //!
 //! **WHY NOT IN `main.rs`.** Extracting into the same file would have taken
@@ -19,8 +19,8 @@ use std::net::SocketAddr;
 
 use tonic::transport::{Channel, Server};
 use yadgar_lifecycle::{drain_within, shutdown, Drain, DRAIN_BUDGET};
-use yadgar_skeleton::rotate::{self, Inputs, Schedule};
-use yadgar_skeleton::serve::{ClientAuth, ServerTls};
+use yadgar_write::rotate::{self, Inputs, Schedule};
+use yadgar_write::serve::{ClientAuth, ServerTls};
 
 use crate::{env_required, refusal};
 
@@ -67,7 +67,7 @@ pub async fn serve_until_drained(
     // installs one picks the backend for every service linking it. A failure here
     // is logged and ignored: a service that cannot export metrics should still
     // serve traffic, which is D67's rule applied to the metrics path too.
-    // Named on the way out, for the reason given on SKELETON_DB_PORT above.
+    // Named on the way out, for the reason given on WRITE_DB_PORT above.
     let metrics_addr: SocketAddr = env_required("METRICS_LISTEN")?
         .parse()
         .map_err(|e| format!("METRICS_LISTEN is not a host:port address: {e}"))?;
@@ -79,7 +79,7 @@ pub async fn serve_until_drained(
     // recorder is a value nobody ever sees.
     watch_inputs.export_not_after();
 
-    // Named on the way out, for the reason given on SKELETON_DB_PORT above.
+    // Named on the way out, for the reason given on WRITE_DB_PORT above.
     let addr: SocketAddr = env_required("LISTEN")?
         .parse()
         .map_err(|e| format!("LISTEN is not a host:port address: {e}"))?;
@@ -101,7 +101,7 @@ pub async fn serve_until_drained(
         rotation_poll_secs = schedule.poll().as_secs(),
         rotation_splay_max_secs = schedule.splay_max().as_secs(),
         drain_budget_secs = DRAIN_BUDGET.as_secs(),
-        "skeleton listening"
+        "write listening"
     );
 
     // THE SERVER IS SPAWNED AND ASKED TO STOP THROUGH A CHANNEL, rather than
@@ -109,7 +109,7 @@ pub async fn serve_until_drained(
     // and a budget's clock must start when shutdown is REQUESTED. A `timeout`
     // around the serving future itself would bound the server's whole life
     // instead, and end the process one budget after boot, on every boot.
-    // THE MODULE'S SERVICES GO HERE. The skeleton serves no RPC: it has no
+    // THE MODULE'S SERVICES GO HERE. The write serves no RPC: it has no
     // proto yet. Add each generated server to `routes` (for example
     // `routes.add_service(FooServiceServer::new(Foo::new(channel)))`) and hand
     // it `channel`, the balanced channel to the `-db` twin. Until then the

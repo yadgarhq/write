@@ -94,7 +94,7 @@ def env(stdout: str) -> dict[str, str]:
     return {e["name"]: e["value"] for e in container["env"] if "value" in e}
 
 
-PORT_KNOBS = [("skeletonDb.port", "SKELETON_DB_PORT")]
+PORT_KNOBS = [("writeDb.port", "WRITE_DB_PORT")]
 
 
 @pytest.mark.parametrize("key,var", PORT_KNOBS)

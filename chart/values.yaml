@@ -1,10 +1,10 @@
 # In git the image points at a moving TAG; the PUBLISHED chart pins a DIGEST,
 # rewritten by ci-release at package time (D65).
-# Install from the published OCI chart (oci://ghcr.io/yadgarhq/charts/skeleton); the
+# Install from the published OCI chart (oci://ghcr.io/yadgarhq/charts/write); the
 # release pins it to the image digest. A checkout of chart/ renders `latest`, a
 # moving tag, and is for development only.
 image:
-  repository: ghcr.io/yadgarhq/skeleton
+  repository: ghcr.io/yadgarhq/write
   tag: latest
 
 # At least two, always (D55) — and here it is load-bearing rather than
@@ -22,11 +22,11 @@ resources:
 # The HEADLESS Service of the -db twin (D23). Resolving this name yields every
 # ready pod address rather than one virtual IP, which is what makes client-side
 # balancing possible at all.
-skeletonDb:
-  host: skeleton-db
+writeDb:
+  host: write-db
   port: 50051
 
-  # HOW LONG ONE REQUEST TO skeleton-db MAY WAIT for a peer that is connected and
+  # HOW LONG ONE REQUEST TO write-db MAY WAIT for a peer that is connected and
   # never replies, in whole seconds (ADR-0705, ADR-0925 Q-C1). The binary has NO
   # compiled-in default (ADR-0569); this explicit default is the only place 14
   # lives, and `chart/values.schema.json` makes the key `required`.
@@ -38,7 +38,7 @@ skeletonDb:
   #
   # THE TIMEOUT CHAIN SHRINKS INWARD (ADR-1006): each hop's timeout sits
   # strictly below its caller's, so the innermost component reports the real
-  # fault. 14 is below the gateway's 16 for its hop to skeleton, and above skeleton-db's
+  # fault. 14 is below the gateway's 16 for its hop to write, and above write-db's
   # pool acquire timeout (12s under ADR-1006): a request waiting on a pool slot
   # must be allowed to wait as long as the pool does. 14 is also dial's floor,
   # so this default cannot go lower. Neither neighbour's value is visible from
@@ -49,7 +49,7 @@ skeletonDb:
   # The TRANSPORT to that twin. Every server in the estate serves TLS (ledger
   # 1294), and `enabled` below ships no default (ADR-0845): each deployment
   # states whether this hop uses it. With `true`, a bearer token and
-  # every skeleton body are encrypted and the twin's certificate is verified.
+  # every write body are encrypted and the twin's certificate is verified.
   # With `false`, they cross the pod network in the open.
   #
   # PATHS AND A FLAG, NEVER AN ISSUER-SPECIFIC RESOURCE (D80). The chart names a
@@ -64,7 +64,7 @@ skeletonDb:
     # be the one compiled-in default this knob has left — invisible at the
     # point of use and wrong the day somebody relies on it.
     # `chart/values.schema.json` marks the key `required`, so an adopter who
-    # omits it meets a render-time refusal naming `skeletonDb.tls.enabled` rather
+    # omits it meets a render-time refusal naming `writeDb.tls.enabled` rather
     # than a hop that silently dials cleartext. `chart/ci/values.yaml` sets it
     # `true` so every shared gate that lints or renders this chart offline
     # still has a value to coalesce.
@@ -78,10 +78,10 @@ skeletonDb:
     # THERE IS NO SILENT MIDDLE STATE. `true` with no usable bundle fails at
     # boot naming the file; it never falls back to cleartext, and it never falls
     # back to the platform trust store. `false` with a bundle still configured
-    # is the reverted state, and skeleton logs a warning saying the hop is in
+    # is the reverted state, and write logs a warning saying the hop is in
     # cleartext so nobody has to infer it.
     #
-    # The Secret holding the authority that signed skeleton-db's certificate.
+    # The Secret holding the authority that signed write-db's certificate.
     #
     # A SECRET, THOUGH A CA IS PUBLIC — because that is where an issuer actually
     # writes it. Reading it here claims no confidentiality the certificate does
@@ -89,14 +89,14 @@ skeletonDb:
     #
     # NOT A PEM PASTED INTO THIS FILE. The authority rotates, and a copy in git
     # is correct only until the rotation nobody remembered to follow.
-    caSecret: skeleton-db-tls
+    caSecret: write-db-tls
     # The key inside that Secret which holds the bundle, mounted as `ca.pem`.
     # Named rather than assumed: `ca.crt` is what cert-manager calls it, and a
     # Secret assembled by hand for a deployment cert-manager does not run in is
     # free to call it something else.
     caSecretKey: ca.crt
-    # The name skeleton-db's certificate is verified against, when it is NOT
-    # `skeletonDb.host`.
+    # The name write-db's certificate is verified against, when it is NOT
+    # `writeDb.host`.
     #
     # EMPTY IS THE RIGHT ANSWER ALMOST ALWAYS. Client-side balancing dials pod
     # ADDRESSES, and a certificate names a HOST — so leaving this empty verifies
@@ -105,11 +105,11 @@ skeletonDb:
     # certificate issued for something else, such as a per-namespace FQDN.
     domain: ""
 
-    # WHO THIS SERVICE SAYS IT IS WHEN IT DIALS skeleton-db — mutual TLS (ADR-0516).
+    # WHO THIS SERVICE SAYS IT IS WHEN IT DIALS write-db — mutual TLS (ADR-0516).
     #
     # A THIRD DIRECTION, and it is not either of the two elsewhere in this file.
-    # `tls` below is what skeleton SERVES; `caSecret` above is how skeleton VERIFIES
-    # skeleton-db. This is what skeleton PRESENTS to skeleton-db, so skeleton-db can authenticate
+    # `tls` below is what write SERVES; `caSecret` above is how write VERIFIES
+    # write-db. This is what write PRESENTS to write-db, so write-db can authenticate
     # the caller rather than accepting anything that reaches the port.
     #
     # WHY A CERTIFICATE RATHER THAN A NetworkPolicy: ADR-0516. A NetworkPolicy is
@@ -127,7 +127,7 @@ skeletonDb:
     # controls — but only where both sides hold a leaf this deployment issued
     # AND verifies. The server side is lifted into `yadgar-lifecycle`'s
     # `ServerTls` (B-U4, ADR-0846), whose `client_ca_root` verifies a caller's
-    # certificate. `skeleton-db` checks this one once its own B-U5 adoption lands
+    # certificate. `write-db` checks this one once its own B-U5 adoption lands
     # AND its `tls.clientAuth` is `required` (`off` checks nothing;
     # `optional` accepts a caller presenting none). Until then the
     # NetworkPolicy is the only ENFORCED control on this hop; the
@@ -151,8 +151,8 @@ skeletonDb:
     # process that read the file once and never again works perfectly until the
     # expiry date and then fails hard.
     #
-    # THE NAME IN THE CERTIFICATE IS `skeleton-caller`, WHICH IS NOT A SERVICE NAME
-    # and is not meant to resolve. Nothing checks it today: skeleton-db's
+    # THE NAME IN THE CERTIFICATE IS `write-caller`, WHICH IS NOT A SERVICE NAME
+    # and is not meant to resolve. Nothing checks it today: write-db's
     # `client_ca_root` authenticates the DEPLOYMENT that issued the leaf, not
     # which service presented it. Distinguishing callers is a later change.
     clientCertSecret: ""
@@ -168,14 +168,14 @@ skeletonDb:
     # travels with them.
     clientKeySecretKey: tls.key
 
-# The TRANSPORT THIS SERVICE SERVES, which is the other half of `skeletonDb.tls`
+# The TRANSPORT THIS SERVICE SERVES, which is the other half of `writeDb.tls`
 # above: that one encrypts the hop this pod DIALS, this one encrypts the hop the
 # gateway dials to reach this pod. Both halves have to exist before either is
 # worth turning on, which is why they ship in consecutive changes and default
 # off in both.
 #
 # PATHS AND A FLAG, NEVER AN ISSUER-SPECIFIC RESOURCE (D80) — the same shape
-# `skeletonDb.tls` uses, for the same reason. The chart names a Secret and the keys
+# `writeDb.tls` uses, for the same reason. The chart names a Secret and the keys
 # inside it, and the binary is handed two file paths. In the reference
 # deployment cert-manager writes that Secret; on EKS a Secret assembled by hand
 # produces something neither the chart nor the binary can tell apart. Nothing
@@ -201,15 +201,15 @@ tls:
   # undecodable, or not the partner of its key fails at boot naming the file.
   # The process NEVER opens a plaintext listener because TLS configuration
   # failed. `false` with a certificate still configured is the reverted state,
-  # and skeleton logs a warning saying it is listening in cleartext, so nobody has
+  # and write logs a warning saying it is listening in cleartext, so nobody has
   # to infer it.
   #
   # The Secret holding this service's OWN certificate and its private key.
   #
   # A `kubernetes.io/tls` Secret is what an issuer writes, and it carries
   # `tls.crt`, `tls.key` and usually `ca.crt` together. A CALLER mounts only the
-  # `ca.crt` out of its upstream's Secret — `skeletonDb.tls.caSecret` above names
-  # skeleton-db's — while this pod mounts the certificate and the key out of its
+  # `ca.crt` out of its upstream's Secret — `writeDb.tls.caSecret` above names
+  # write-db's — while this pod mounts the certificate and the key out of its
   # own. One object per service, read differently by each side.
   #
   # AN EMPTY VALUE IS A LEGITIMATE DEPLOYMENT RATHER THAN A MISSING ONE. It is
@@ -222,7 +222,7 @@ tls:
   # NOT A PEM PASTED INTO THIS FILE, and the reason is stronger than it is for a
   # CA bundle: this Secret holds a PRIVATE KEY. It also rotates, and a copy in
   # git is correct only until the rotation nobody remembered to follow.
-  certSecret: skeleton-tls
+  certSecret: write-tls
   # The keys inside that Secret holding the certificate and the private key.
   # They are mounted as `tls.crt` and `tls.key`.
   #
@@ -246,7 +246,7 @@ tls:
 # express, so `templates/render-checks.yaml` refuses it by name.
 #
 # A NEW BLOCK, because this chart had no `server:` block before; the leaves are
-# camelCase with a unit suffix, as `skeletonDb.requestTimeoutSeconds` is.
+# camelCase with a unit suffix, as `writeDb.requestTimeoutSeconds` is.
 #
 # `maxConnectionAgeSeconds` (ADR-1006, 30 min) is read by `yadgar-lifecycle`
 # from v0.4.0 on; older releases ignore the variable it renders (yaadgaar #417).
@@ -275,9 +275,9 @@ server:
 # but the process would go on using its day-0 material until something restarted
 # it (ADR-0523).
 #
-# So skeleton hashes the TLS files it read at boot — the serving certificate, its key,
-# the CA bundle skeleton-db is verified against, and the client certificate and key
-# skeleton presents to skeleton-db — and when one of them changes it logs which, and the
+# So write hashes the TLS files it read at boot — the serving certificate, its key,
+# the CA bundle write-db is verified against, and the client certificate and key
+# write presents to write-db — and when one of them changes it logs which, and the
 # old and new fingerprint, waits out this pod's splay, drains, and exits 0.
 # Kubelet restarts the container and the new process reads the fresh files.
 #

@@ -1,10 +1,10 @@
-# skeleton
+# write
 
 **This is `yadgarhq/module-template`, a GitHub template repository.** It holds
-the skeleton of a stateless **logic module**: boot, required knobs, serving TLS,
+the write of a stateless **logic module**: boot, required knobs, serving TLS,
 the drain on SIGTERM, the certificate rotation watch, the lazy dial to its
 `-db` twin, and a chart that renders. It holds no domain code and serves no
-RPC. Its twin, the skeleton of a `-db`, is
+RPC. Its twin, the write of a `-db`, is
 [`yadgarhq/module-template-db`](https://github.com/yadgarhq/module-template-db).
 It is copied from `yadgarhq/task`, with task's domain code removed (ADR-1617).
 
@@ -34,30 +34,30 @@ git clone git@github.com:yadgarhq/<module>.git /tmp/<module> && cd /tmp/<module>
 pre-commit install --install-hooks
 ```
 
-### 2. Rename the skeleton token
+### 2. Rename the write token
 
-The word `skeleton` is the placeholder for the module name. It occurs in
+The word `write` is the placeholder for the module name. It occurs in
 five spellings. Set each spelling of the new name, then run the block in the
 repository root. The block applies the replacements in this order, because
-`skeleton` is part of every other spelling.
+`write` is part of every other spelling.
 
-| token        | meaning                                        | example for `agent-prompt` |
-| ------------ | ---------------------------------------------- | -------------------------- |
-| `skeletonDb` | the chart key of the `-db` twin (camel case)   | `agentPromptDb`            |
-| `SkeletonDb` | a Rust type or proto service name (Pascal)     | `AgentPromptDb`            |
-| `SKELETON`   | an environment variable prefix                 | `AGENT_PROMPT`             |
-| `skeleton_`  | a Rust identifier, crate path or database name | `agent_prompt_`            |
-| `skeleton`   | the module, crate, chart and Service name      | `agent-prompt`             |
+| token     | meaning                                        | example for `agent-prompt` |
+| --------- | ---------------------------------------------- | -------------------------- |
+| `writeDb` | the chart key of the `-db` twin (camel case)   | `agentPromptDb`            |
+| `WriteDb` | a Rust type or proto service name (Pascal)     | `AgentPromptDb`            |
+| `WRITE`   | an environment variable prefix                 | `AGENT_PROMPT`             |
+| `write_`  | a Rust identifier, crate path or database name | `agent_prompt_`            |
+| `write`   | the module, crate, chart and Service name      | `agent-prompt`             |
 
 ```bash
 kebab=agent-prompt snake=agent_prompt upper=AGENT_PROMPT camel=agentPrompt pascal=AgentPrompt
 git ls-files -z | xargs -0 sed -i \
-  -e "s/skeletonDb/${camel}Db/g" -e "s/SkeletonDb/${pascal}Db/g" \
-  -e "s/SKELETON/${upper}/g" \
-  -e "s/skeleton_/${snake}_/g" -e "s/_skeleton/_${snake}/g" \
-  -e "s/skeleton/${kebab}/g"
-git ls-files | grep -ci skeleton   # expect 0 file names
-git grep -ci skeleton               # expect no output
+  -e "s/writeDb/${camel}Db/g" -e "s/WriteDb/${pascal}Db/g" \
+  -e "s/WRITE/${upper}/g" \
+  -e "s/write_/${snake}_/g" -e "s/_write/_${snake}/g" \
+  -e "s/write/${kebab}/g"
+git ls-files | grep -ci write   # expect 0 file names
+git grep -ci write               # expect no output
 ```
 
 Then make the tree green again:
@@ -130,7 +130,7 @@ everything there for the life of the process — the other replicas idle while
 looking healthy, and D68's autoscaler responding to the latency by adding more
 pods that also receive nothing.
 
-So `skeleton-db`'s Service is **headless**: DNS returns every pod address and this
+So `write-db`'s Service is **headless**: DNS returns every pod address and this
 service balances across them itself.
 
 **Re-resolution is the half that must not be forgotten**, and it is wired up: a
@@ -152,10 +152,10 @@ Two things the loop deliberately does not do:
 service needs is implemented once — so it lives in the
 [`yadgar-dial`](https://github.com/yadgarhq/dial) crate, pinned by revision in
 `Cargo.toml`. What remains here is `src/upstream.rs`: this service's decision
-about which transport to reach `skeleton-db` over, handed to `yadgar_dial::connect`
+about which transport to reach `write-db` over, handed to `yadgar_dial::connect`
 or `yadgar_dial::connect_tls`.
 
-## It does not wait for `skeleton-db` to be ready
+## It does not wait for `write-db` to be ready
 
 Deliberately — and this heading was **false until `yadgar-dial` v0.2.0**, which
 is worth writing down rather than quietly correcting. The twin gates its own boot
@@ -164,7 +164,7 @@ endpoint behind the headless Service; `yadgar_dial::connect` returned
 `BalanceError::Dns` for that — CoreDNS answers NXDOMAIN for a headless Service
 with no ready endpoint, and the resolver's error was propagated before the
 empty-answer branch was ever reached — and `main` propagated it with `?`. This service therefore
-DID wait for `skeleton-db`, by exiting. ADR-0532 made the boot dial lazy: the name is
+DID wait for `write-db`, by exiting. ADR-0532 made the boot dial lazy: the name is
 seeded into the balancer and dialled until an address answers, so `connect`
 returns a channel and the failure moves to the request.
 
@@ -182,14 +182,14 @@ indistinguishable from a bug.
 
 **What the contract costs now that it is real, said plainly.** The readiness
 probe is a `tcpSocket` on the gRPC port, so this pod is Ready as soon as it is
-listening — and with `skeleton-db` absent it is Ready and answers `UNAVAILABLE` to
+listening — and with `write-db` absent it is Ready and answers `UNAVAILABLE` to
 every RPC it serves, because this service is a facade over its twin and holds no
 state of its own. The probe is deliberately not changed to gate on the upstream,
 and the reason is D69's own scope rather than a preference: D69's boot-failure
 rule is about a capability of an engine the module OWNS, which is why the
-sequence it names is probe, migrate, then listen and why `skeleton-db` is where that
+sequence it names is probe, migrate, then listen and why `write-db` is where that
 sequence lives. This service owns no engine and has nothing to migrate, so the
-only thing it could gate on is an RPC asking `skeleton-db` whether `skeleton-db` is up —
+only thing it could gate on is an RPC asking `write-db` whether `write-db` is up —
 inference by proxy, which D69's first rule refuses by name. The discriminator
 that generalises is whether a restart could change the outcome: a permanent gap
 (an unusable CA bundle, a missing client certificate, a host that is not a URI
@@ -228,7 +228,7 @@ budget measuring the server's whole life from coming back.
 ## A renewed certificate arrives by restart, not by reload
 
 The certificate this service presents is read ONCE, when the listener is built,
-and the client certificate it presents to `skeleton-db` is read ONCE, inside the
+and the client certificate it presents to `write-db` is read ONCE, inside the
 dial. `tonic 0.14` cannot swap a running server's TLS configuration, and nothing
 re-reads a dialled channel's identity. cert-manager renews 30 days before expiry
 and kubelet refreshes the mounted files — the chart mounts those Secrets as
@@ -236,8 +236,8 @@ DIRECTORIES rather than with `subPath` precisely so it does — but nothing woul
 make the process read them again (ADR-0523).
 
 So `rotate` hashes the files `main` opened, one digest per file, as each is read:
-the serving certificate, its key, the CA bundle `skeleton-db` is verified against, and
-the client certificate and key this service presents to `skeleton-db` (ADR-0516).
+the serving certificate, its key, the CA bundle `write-db` is verified against, and
+the client certificate and key this service presents to `write-db` (ADR-0516).
 When one of them changes it logs which file, and the old and new leaf
 fingerprint, waits out this pod's splay, drains, and returns. **A rotated
 certificate is not an error, so the process exits 0.**
@@ -297,7 +297,7 @@ cargo test     # the rules; they need no engine and no -db
 
 | variable                                                 | required? — and what the chart renders                               |                                                                                                                                                                                                                                                                                                   |
 | -------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SKELETON_DB_HOST` / `SKELETON_DB_PORT`                  | required — from `skeletonDb.host` / `skeletonDb.port`                | the twin's headless Service                                                                                                                                                                                                                                                                       |
+| `WRITE_DB_HOST` / `WRITE_DB_PORT`                        | required — from `writeDb.host` / `writeDb.port`                      | the twin's headless Service                                                                                                                                                                                                                                                                       |
 | `LISTEN`                                                 | required — `0.0.0.0:50052`, matching the chart's `containerPort`     | the gRPC address this service binds                                                                                                                                                                                                                                                               |
 | `METRICS_LISTEN`                                         | required — `0.0.0.0:9090`                                            | the Prometheus endpoint (D67)                                                                                                                                                                                                                                                                     |
 | `LISTEN_MAX_CONCURRENT_STREAMS`                          | required, no default — from `server.limits.maxConcurrentStreams`     | HTTP/2 streams per connection (ADR-1006); 1..=10000                                                                                                                                                                                                                                               |
@@ -311,18 +311,18 @@ cargo test     # the rules; they need no engine and no -db
 | `LISTEN_TLS_KEY_FILE`                                    | unset                                                                | its private key                                                                                                                                                                                                                                                                                   |
 | `LISTEN_TLS_CLIENT_AUTH`                                 | required, no default (ADR-0854) — from `tls.clientAuth`              | exactly `off`, `optional` or `required`: whether a CALLER's certificate is verified. Absent or anything else refuses to boot; `optional`/`required` with `LISTEN_TLS_ENABLED=0` refuses too                                                                                                       |
 | `LISTEN_TLS_CLIENT_CA_FILE`                              | required by `optional`/`required` — from `tls.clientCaSecret`        | PEM bundle a caller's certificate is VERIFIED against; read at boot and watched (ADR-0523). Ignored, with a warning, under `off`                                                                                                                                                                  |
-| `SKELETON_DB_TLS_ENABLED`                                | unset                                                                | exactly `1` to dial `skeleton-db` over TLS                                                                                                                                                                                                                                                        |
-| `SKELETON_DB_TLS_CA_FILE`                                | unset                                                                | PEM bundle `skeleton-db` is VERIFIED against                                                                                                                                                                                                                                                      |
-| `SKELETON_DB_TLS_DOMAIN`                                 | unset                                                                | only when the certificate names something else                                                                                                                                                                                                                                                    |
-| `SKELETON_DB_TLS_CLIENT_CERT_FILE`                       | unset                                                                | the certificate this service PRESENTS to `skeleton-db` — mutual TLS (ADR-0516)                                                                                                                                                                                                                    |
-| `SKELETON_DB_TLS_CLIENT_KEY_FILE`                        | unset                                                                | its private key. Both or neither: half an identity is refused at boot                                                                                                                                                                                                                             |
+| `WRITE_DB_TLS_ENABLED`                                   | unset                                                                | exactly `1` to dial `write-db` over TLS                                                                                                                                                                                                                                                           |
+| `WRITE_DB_TLS_CA_FILE`                                   | unset                                                                | PEM bundle `write-db` is VERIFIED against                                                                                                                                                                                                                                                         |
+| `WRITE_DB_TLS_DOMAIN`                                    | unset                                                                | only when the certificate names something else                                                                                                                                                                                                                                                    |
+| `WRITE_DB_TLS_CLIENT_CERT_FILE`                          | unset                                                                | the certificate this service PRESENTS to `write-db` — mutual TLS (ADR-0516)                                                                                                                                                                                                                       |
+| `WRITE_DB_TLS_CLIENT_KEY_FILE`                           | unset                                                                | its private key. Both or neither: half an identity is refused at boot                                                                                                                                                                                                                             |
 | `TLS_ROTATION_POLL_SECS` / `TLS_ROTATION_SPLAY_MAX_SECS` | deleted (step 2b)                                                    | no longer an environment variable. This binary reads the rotation schedule from `yadgarhq/config`'s `shared.yaml` (`tlsRotation.pollSeconds` / `splayMaxSeconds`), mounted at `/etc/yadgar/config/shared/shared.yaml`. No compiled-in default: an absent or empty knob refuses to boot (ADR-0569) |
 
 **Three directions, and the prefix says which.** `LISTEN_TLS_*` configures the
 listener — `LISTEN` is already the variable naming the address it binds.
-`SKELETON_DB_TLS_*` configures the dial, and a dial is named for the upstream it
-reaches. Within the dial, `SKELETON_DB_TLS_CA_FILE` is how this service VERIFIES
-`skeleton-db` and `SKELETON_DB_TLS_CLIENT_*` is what it PRESENTS to `skeleton-db` — the same
+`WRITE_DB_TLS_*` configures the dial, and a dial is named for the upstream it
+reaches. Within the dial, `WRITE_DB_TLS_CA_FILE` is how this service VERIFIES
+`write-db` and `WRITE_DB_TLS_CLIENT_*` is what it PRESENTS to `write-db` — the same
 word, opposite directions. The rule holds across every service: `iam` reads
 `LISTEN_TLS_*` and `IAM_DB_TLS_*`.
 

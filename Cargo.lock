@@ -1981,7 +1981,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "yadgar-skeleton"
+name = "yadgar-telemetry"
+version = "0.1.0"
+source = "git+https://github.com/yadgarhq/telemetry.git?tag=v0.3.0#bcb98844340e076e14e3836e0e380f93ea427dd7"
+dependencies = [
+ "metrics",
+ "metrics-exporter-prometheus",
+ "prost",
+ "prost-types",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tonic",
+ "tonic-prost-build",
+ "tracing",
+]
+
+[[package]]
+name = "yadgar-write"
 version = "0.1.0"
 dependencies = [
  "http",
@@ -1998,23 +2015,6 @@ dependencies = [
  "yadgar-dial",
  "yadgar-lifecycle",
  "yadgar-telemetry",
-]
-
-[[package]]
-name = "yadgar-telemetry"
-version = "0.1.0"
-source = "git+https://github.com/yadgarhq/telemetry.git?tag=v0.3.0#bcb98844340e076e14e3836e0e380f93ea427dd7"
-dependencies = [
- "metrics",
- "metrics-exporter-prometheus",
- "prost",
- "prost-types",
- "serde",
- "serde_json",
- "thiserror",
- "tonic",
- "tonic-prost-build",
- "tracing",
 ]
 
 [[package]]

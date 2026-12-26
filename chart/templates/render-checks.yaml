@@ -72,7 +72,7 @@ block.
 */}}
 {{- if not (hasKey .Values "autoscaling") }}
 {{- fail (join "" (list
-      "skeleton: `autoscaling` is absent from the values, so `autoscaling.enabled` cannot be read. "
+      "write: `autoscaling` is absent from the values, so `autoscaling.enabled` cannot be read. "
       "Helm deletes a null-valued key that a chart in the tree declares, and restores no "
       "default, so a values file writing `autoscaling:` with no value leaves this chart with "
       "nothing under it. Write the keys you mean, or omit `autoscaling` entirely and this "
@@ -80,7 +80,7 @@ block.
 {{- end }}
 {{- if not (kindIs "map" .Values.autoscaling) }}
 {{- fail (printf (join "" (list
-      "skeleton: `autoscaling` must be a map and is %s (%s). `autoscaling.enabled` is read from "
+      "write: `autoscaling` must be a map and is %s (%s). `autoscaling.enabled` is read from "
       "inside it, and a non-map here crashes the template with a raw Go error naming no key "
       "at all. Write `autoscaling:` as a block, with `enabled: true` or `enabled: false` "
       "inside it."))
@@ -88,21 +88,21 @@ block.
 {{- end }}
 {{- if not (hasKey .Values.autoscaling "enabled") }}
 {{- fail (join "" (list
-      "skeleton: `autoscaling.enabled` is absent. This chart's `values.yaml` declares it false, so "
+      "write: `autoscaling.enabled` is absent. This chart's `values.yaml` declares it false, so "
       "it is missing only when a values file wrote `enabled:` with NO VALUE — helm deletes a "
       "null-valued key a chart declares and restores no default. Write `autoscaling.enabled: "
       "false` to leave autoscaling off, or `true` to turn it on.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.autoscaling.enabled) }}
 {{- fail (printf (join "" (list
-      "skeleton: `autoscaling.enabled` must be true or false and is %s (%s). A string, number, map "
+      "write: `autoscaling.enabled` must be true or false and is %s (%s). A string, number, map "
       "or list here is not a toggle: the template gates on bare truthiness, so \"false\", "
       "\"no\", \"true\" and 1 all CREATE a ScaledObject while {}, 0 and [] do not, and nothing "
       "tells you which one you wrote. Write the bare word `true` or `false`."))
       (kindOf .Values.autoscaling.enabled) (toJson .Values.autoscaling.enabled)) }}
 {{- end }}
 {{- if .Values.autoscaling.enabled }}
-{{- include "skeleton.require-api" (dict
+{{- include "write.require-api" (dict
       "context" $
       "apiVersion" "keda.sh/v1alpha1"
       "operator" "KEDA"
@@ -110,14 +110,14 @@ block.
 {{- end }}
 
 {{/*
-THE SHAPE OF `tls.enabled` AND `skeletonDb.tls.enabled`, REFUSED BEFORE
+THE SHAPE OF `tls.enabled` AND `writeDb.tls.enabled`, REFUSED BEFORE
 `templates/deployment.yaml` CAN RENDER THEM (ADR-0845, C-SVb).
 
 `templates/deployment.yaml` now renders `LISTEN_TLS_ENABLED` and
-`SKELETON_DB_TLS_ENABLED` UNCONDITIONALLY — ADR-0845 deleted the binary's
+`WRITE_DB_TLS_ENABLED` UNCONDITIONALLY — ADR-0845 deleted the binary's
 compiled-in default for both, so the chart can no longer skip either
 variable when TLS is "off"; it must always say which one it means, as
-`ternary "1" "0" .Values.tls.enabled` (and the same for `skeletonDb.tls.enabled`).
+`ternary "1" "0" .Values.tls.enabled` (and the same for `writeDb.tls.enabled`).
 A BARE `.Values.tls.enabled` read is FAIL-OPEN on a string exactly as
 `autoscaling.enabled` above: `tls.enabled: "false"` reads as off to any
 human, and under Go template truthiness a non-empty string is truthy, so
@@ -126,11 +126,11 @@ believes turned TLS off. This is the same two-part guard every other toggle
 here carries: `hasKey` before `kindIs`, because `kindOf` answers `invalid`
 for a deleted key and for an absent one alike and cannot tell them apart.
 
-`tls` AND `skeletonDb.tls` ARE GUARDED FIRST, the same `hasKey` then `kindIs "map"`
+`tls` AND `writeDb.tls` ARE GUARDED FIRST, the same `hasKey` then `kindIs "map"`
 idiom as `autoscaling`: `certSecret`, `certSecretKey`, `keySecretKey` and the
 `clientAuth`, `clientCaSecret` and `clientCaSecretKey` (B-U5) all live
 under `tls`; `caSecret`, `caSecretKey`, `domain`, `clientCertSecret`,
-`clientCertSecretKey` and `clientKeySecretKey` all live under `skeletonDb.tls`.
+`clientCertSecretKey` and `clientKeySecretKey` all live under `writeDb.tls`.
 
 `templates/deployment.yaml` CARRIES ITS OWN `kindIs "map"` GUARD on the same
 reads, the same defence `templates/scaledobject.yaml` carries for
@@ -138,13 +138,13 @@ reads, the same defence `templates/scaledobject.yaml` carries for
 already kept the read safe, whichever of the two templates helm reaches first.
 
 UNLIKE `autoscaling.enabled`, THIS GUARD HAS NO TRAILING
-`include "skeleton.require-api"`: TLS needs no CRD-backed operator at render
+`include "write.require-api"`: TLS needs no CRD-backed operator at render
 time, only a Secret, so there is no API-availability check to chain after the
 shape is proved sound.
 */}}
 {{- if not (hasKey .Values "tls") }}
 {{- fail (join "" (list
-      "skeleton: `tls` is absent from the values, so `tls.enabled` cannot be read. "
+      "write: `tls` is absent from the values, so `tls.enabled` cannot be read. "
       "Helm deletes a null-valued key that a chart in the tree declares, and "
       "restores no default, so a values file writing `tls:` with no value leaves "
       "this chart with nothing under it. Write the keys you mean: `tls.enabled` "
@@ -152,7 +152,7 @@ shape is proved sound.
 {{- end }}
 {{- if not (kindIs "map" .Values.tls) }}
 {{- fail (printf (join "" (list
-      "skeleton: `tls` must be a map and is %s (%s). `enabled`, `certSecret`, "
+      "write: `tls` must be a map and is %s (%s). `enabled`, `certSecret`, "
       "`certSecretKey` and `keySecretKey` all live under it, so a string, number "
       "or list here cannot be read. Write the block this chart's `values.yaml` "
       "declares."))
@@ -160,68 +160,68 @@ shape is proved sound.
 {{- end }}
 {{- if not (hasKey .Values.tls "enabled") }}
 {{- fail (join "" (list
-      "skeleton: `tls.enabled` is absent. ADR-0845 gives this knob no compiled-in "
+      "write: `tls.enabled` is absent. ADR-0845 gives this knob no compiled-in "
       "default: an absent or nulled value is a choice this chart cannot make for "
       "an adopter. Write `tls.enabled: true` to serve this listener over TLS, or "
       "`false` to leave it in cleartext.")) }}
 {{- end }}
 {{- if not (kindIs "bool" .Values.tls.enabled) }}
 {{- fail (printf (join "" (list
-      "skeleton: `tls.enabled` must be true or false and is %s (%s). A string, "
+      "write: `tls.enabled` must be true or false and is %s (%s). A string, "
       "number, map or list here is not a toggle: the chart renders "
       "LISTEN_TLS_ENABLED from it unconditionally, so a quoted or typed value "
       "would be misread rather than refused until the pod either fails to boot "
       "or serves the wrong transport. Write the bare word `true` or `false`."))
       (kindOf .Values.tls.enabled) (toJson .Values.tls.enabled)) }}
 {{- end }}
-{{- if not (hasKey .Values "skeletonDb") }}
+{{- if not (hasKey .Values "writeDb") }}
 {{- fail (join "" (list
-      "skeleton: `skeletonDb` is absent from the values, so `skeletonDb.tls.enabled` cannot "
+      "write: `writeDb` is absent from the values, so `writeDb.tls.enabled` cannot "
       "be read. Helm deletes a null-valued key that a chart in the tree "
-      "declares, and restores no default, so a values file writing `skeletonDb:` "
+      "declares, and restores no default, so a values file writing `writeDb:` "
       "with no value leaves this chart with nothing under it. Write the keys "
-      "you mean: `skeletonDb.tls.enabled` has no default (ADR-0845) and must be "
+      "you mean: `writeDb.tls.enabled` has no default (ADR-0845) and must be "
       "`true` or `false`.")) }}
 {{- end }}
-{{- if not (kindIs "map" .Values.skeletonDb) }}
+{{- if not (kindIs "map" .Values.writeDb) }}
 {{- fail (printf (join "" (list
-      "skeleton: `skeletonDb` must be a map and is %s (%s). `host`, `port` and `tls` "
+      "write: `writeDb` must be a map and is %s (%s). `host`, `port` and `tls` "
       "all live under it, so a string, number or list here cannot be read. "
       "Write the block this chart's `values.yaml` declares."))
-      (kindOf .Values.skeletonDb) (toJson .Values.skeletonDb)) }}
+      (kindOf .Values.writeDb) (toJson .Values.writeDb)) }}
 {{- end }}
-{{- if not (hasKey .Values.skeletonDb "tls") }}
+{{- if not (hasKey .Values.writeDb "tls") }}
 {{- fail (join "" (list
-      "skeleton: `skeletonDb.tls` is absent from the values, so `skeletonDb.tls.enabled` "
+      "write: `writeDb.tls` is absent from the values, so `writeDb.tls.enabled` "
       "cannot be read. Helm deletes a null-valued key that a chart in the tree "
-      "declares, and restores no default, so a values file writing `skeletonDb: "
+      "declares, and restores no default, so a values file writing `writeDb: "
       "{tls:}` with no value leaves this chart with nothing under it. Write "
-      "the keys you mean: `skeletonDb.tls.enabled` has no default (ADR-0845) and "
+      "the keys you mean: `writeDb.tls.enabled` has no default (ADR-0845) and "
       "must be `true` or `false`.")) }}
 {{- end }}
-{{- if not (kindIs "map" .Values.skeletonDb.tls) }}
+{{- if not (kindIs "map" .Values.writeDb.tls) }}
 {{- fail (printf (join "" (list
-      "skeleton: `skeletonDb.tls` must be a map and is %s (%s). `enabled`, `caSecret`, "
+      "write: `writeDb.tls` must be a map and is %s (%s). `enabled`, `caSecret`, "
       "`caSecretKey` and `domain` all live under it, so a string, number or "
       "list here cannot be read. Write the block this chart's `values.yaml` "
       "declares."))
-      (kindOf .Values.skeletonDb.tls) (toJson .Values.skeletonDb.tls)) }}
+      (kindOf .Values.writeDb.tls) (toJson .Values.writeDb.tls)) }}
 {{- end }}
-{{- if not (hasKey .Values.skeletonDb.tls "enabled") }}
+{{- if not (hasKey .Values.writeDb.tls "enabled") }}
 {{- fail (join "" (list
-      "skeleton: `skeletonDb.tls.enabled` is absent. ADR-0845 gives this knob no "
+      "write: `writeDb.tls.enabled` is absent. ADR-0845 gives this knob no "
       "compiled-in default: an absent or nulled value is a choice this chart "
-      "cannot make for an adopter. Write `skeletonDb.tls.enabled: true` to dial "
-      "skeleton-db over TLS, or `false` to leave it in cleartext.")) }}
+      "cannot make for an adopter. Write `writeDb.tls.enabled: true` to dial "
+      "write-db over TLS, or `false` to leave it in cleartext.")) }}
 {{- end }}
-{{- if not (kindIs "bool" .Values.skeletonDb.tls.enabled) }}
+{{- if not (kindIs "bool" .Values.writeDb.tls.enabled) }}
 {{- fail (printf (join "" (list
-      "skeleton: `skeletonDb.tls.enabled` must be true or false and is %s (%s). A "
+      "write: `writeDb.tls.enabled` must be true or false and is %s (%s). A "
       "string, number, map or list here is not a toggle: the chart renders "
-      "SKELETON_DB_TLS_ENABLED from it unconditionally, so a quoted or typed value "
+      "WRITE_DB_TLS_ENABLED from it unconditionally, so a quoted or typed value "
       "would be misread rather than refused until the pod either fails to boot "
       "or dials the wrong transport. Write the bare word `true` or `false`."))
-      (kindOf .Values.skeletonDb.tls.enabled) (toJson .Values.skeletonDb.tls.enabled)) }}
+      (kindOf .Values.writeDb.tls.enabled) (toJson .Values.writeDb.tls.enabled)) }}
 {{- end }}
 
 {{/*
@@ -255,7 +255,7 @@ counts as unnamed — the mount's gate is its truthiness.
 */}}
 {{- if and (kindIs "map" .Values.tls) (not (hasKey .Values.tls "clientAuth")) }}
 {{- fail (join "" (list
-      "skeleton: `tls.clientAuth` is absent. ADR-0854 gives this knob no compiled-in "
+      "write: `tls.clientAuth` is absent. ADR-0854 gives this knob no compiled-in "
       "default: the binary refuses to boot without LISTEN_TLS_CLIENT_AUTH, with "
       "TLS on or off. Write the keys you mean: `tls.clientAuth` has no default "
       "and must be \"off\" (callers present nothing), \"optional\" or "
@@ -265,20 +265,20 @@ counts as unnamed — the mount's gate is its truthiness.
 {{- if kindIs "map" .Values.tls }}
 {{- if not (kindIs "string" .Values.tls.clientAuth) }}
 {{- fail (printf (join "" (list
-      "skeleton: `tls.clientAuth` must be a quoted string (\"off\", \"optional\" "
+      "write: `tls.clientAuth` must be a quoted string (\"off\", \"optional\" "
       "or \"required\") and is %s (%s). YAML reads a bare off as false: write "
       "`clientAuth: \"off\"`."))
       (kindOf .Values.tls.clientAuth) (toJson .Values.tls.clientAuth)) }}
 {{- end }}
 {{- if not (has .Values.tls.clientAuth (list "off" "optional" "required")) }}
 {{- fail (printf (join "" (list
-      "skeleton: `tls.clientAuth` must be `off`, `optional` or `required` "
+      "write: `tls.clientAuth` must be `off`, `optional` or `required` "
       "(ADR-0854) and is %s. The binary refuses any other value at boot."))
       (toJson .Values.tls.clientAuth)) }}
 {{- end }}
 {{- if and (ne .Values.tls.clientAuth "off") (not .Values.tls.enabled) }}
 {{- fail (printf (join "" (list
-      "skeleton: `tls.clientAuth: %s` needs `tls.enabled: true`. A cleartext "
+      "write: `tls.clientAuth: %s` needs `tls.enabled: true`. A cleartext "
       "listener cannot verify a client certificate, and the binary refuses "
       "the pair at boot rather than ignore a security setting. Set "
       "`tls.enabled: true`, or `tls.clientAuth: \"off\"`."))
@@ -286,7 +286,7 @@ counts as unnamed — the mount's gate is its truthiness.
 {{- end }}
 {{- if and (ne .Values.tls.clientAuth "off") (not .Values.tls.clientCaSecret) }}
 {{- fail (printf (join "" (list
-      "skeleton: `tls.clientAuth: %s` verifies a caller's certificate, so it needs "
+      "write: `tls.clientAuth: %s` verifies a caller's certificate, so it needs "
       "the authority to verify it against: name the Secret holding that CA "
       "bundle in `tls.clientCaSecret` (and its key in `tls.clientCaSecretKey`). "
       "Without it the chart renders no LISTEN_TLS_CLIENT_CA_FILE and the "
@@ -328,34 +328,34 @@ the `tls.clientAuth` ones above.
 */}}
 {{- if not (hasKey .Values "server") }}
 {{- fail (join "" (list
-      "skeleton: `server` is absent from the values. It holds `server.limits`, the four "
+      "write: `server` is absent from the values. It holds `server.limits`, the four "
       "listener limits the binary refuses to boot without (ADR-1006). Helm deletes a "
       "null-valued key that a chart in the tree declares, and restores no default. Write "
       "the keys you mean, or omit `server` entirely and this chart's own defaults apply.")) }}
 {{- end }}
 {{- if not (kindIs "map" .Values.server) }}
 {{- fail (printf (join "" (list
-      "skeleton: `server` must be a map holding `limits` and is %s (%s). Omit it to take this "
+      "write: `server` must be a map holding `limits` and is %s (%s). Omit it to take this "
       "chart's defaults."))
       (kindOf .Values.server) (toJson .Values.server)) }}
 {{- end }}
 {{- if not (hasKey .Values.server "limits") }}
 {{- fail (join "" (list
-      "skeleton: `server.limits` is absent. The binary refuses to boot without its four "
+      "write: `server.limits` is absent. The binary refuses to boot without its four "
       "values (ADR-1006). Write the keys you mean, or omit `server` entirely and this "
       "chart's own defaults apply.")) }}
 {{- end }}
 {{- if not (kindIs "map" .Values.server.limits) }}
 {{- fail (printf (join "" (list
-      "skeleton: `server.limits` must be a map and is %s (%s). Omit it to take this chart's "
+      "write: `server.limits` must be a map and is %s (%s). Omit it to take this chart's "
       "defaults."))
       (kindOf .Values.server.limits) (toJson .Values.server.limits)) }}
 {{- end }}
 {{- if ge (int64 .Values.server.limits.keepaliveTimeoutSeconds) (int64 .Values.server.limits.keepaliveIntervalSeconds) }}
 {{- fail (printf (join "" (list
-      "skeleton: `server.limits.keepaliveTimeoutSeconds` (%v) is not below "
+      "write: `server.limits.keepaliveTimeoutSeconds` (%v) is not below "
       "`server.limits.keepaliveIntervalSeconds` (%v). The next keepalive PING would be sent "
-      "before the last one could be judged lost, and skeleton refuses to boot this way "
+      "before the last one could be judged lost, and write refuses to boot this way "
       "(ADR-1006). Lower the timeout or raise the interval."))
       (int64 .Values.server.limits.keepaliveTimeoutSeconds)
       (int64 .Values.server.limits.keepaliveIntervalSeconds)) }}
@@ -399,7 +399,7 @@ nil here and is refused too.
 `autoscaling.enabled` is a confirmed bool by the blocks above.
 */}}
 {{- $checks := list
-      (dict "key" "skeletonDb.port" "value" .Values.skeletonDb.port "min" 1 "max" 65535) }}
+      (dict "key" "writeDb.port" "value" .Values.writeDb.port "min" 1 "max" 65535) }}
 {{- if .Values.autoscaling.enabled }}
 {{- $checks = append $checks (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "max" 2147483647) }}
 {{- $checks = append $checks (dict "key" "autoscaling.maxReplicas" "value" .Values.autoscaling.maxReplicas "max" 2147483647) }}
@@ -424,16 +424,16 @@ nil here and is refused too.
 {{- $whole = and (ge (float64 $value) 0.0) (lt (float64 $value) 1.0e18) (eq (float64 $value) (floor (float64 $value))) }}
 {{- end }}
 {{- if not $whole }}
-{{- fail (printf "skeleton: `%s` must be a whole number of at least 0 and is %s. It is rendered through `int64`, which turns a fraction, an out-of-range value or a string with a leading zero into a different number without saying so. Write digits only, for example `30`." $check.key (toJson $value)) }}
+{{- fail (printf "write: `%s` must be a whole number of at least 0 and is %s. It is rendered through `int64`, which turns a fraction, an out-of-range value or a string with a leading zero into a different number without saying so. Write digits only, for example `30`." $check.key (toJson $value)) }}
 {{- end }}
 {{- if and (hasKey $check "refuseZeroString") (kindIs "string" $value) (eq (int64 $value) 0) }}
-{{- fail (printf "skeleton: `%s` is the string %s, which a `with` guard treats as set, so it would render as 0 and not as the API default. Write the number 0 (`--set`, not `--set-string`) or delete the key to leave the field unset (yaadgaar 639)." $check.key (toJson $value)) }}
+{{- fail (printf "write: `%s` is the string %s, which a `with` guard treats as set, so it would render as 0 and not as the API default. Write the number 0 (`--set`, not `--set-string`) or delete the key to leave the field unset (yaadgaar 639)." $check.key (toJson $value)) }}
 {{- end }}
 {{- if and (hasKey $check "min") (lt (int64 $value) (int64 $check.min)) }}
-{{- fail (printf "skeleton: `%s` must be at least %d and is %s." $check.key (int64 $check.min) (toJson $value)) }}
+{{- fail (printf "write: `%s` must be at least %d and is %s." $check.key (int64 $check.min) (toJson $value)) }}
 {{- end }}
 {{- if and (hasKey $check "max") (gt (int64 $value) (int64 $check.max)) }}
-{{- fail (printf "skeleton: `%s` must be at most %d and is %s." $check.key (int64 $check.max) (toJson $value)) }}
+{{- fail (printf "write: `%s` must be at most %d and is %s." $check.key (int64 $check.max) (toJson $value)) }}
 {{- end }}
 {{- end }}
 {{- /*
@@ -448,14 +448,14 @@ KEDA takes a `maxReplicaCount` below its `minReplicaCount` without a word. Equal
 {{- if .Values.autoscaling.enabled }}
 {{- if lt (int64 .Values.autoscaling.minReplicas) 2 }}
 {{- fail (printf (join "" (list
-      "skeleton: `autoscaling.minReplicas` must be at least 2 while `autoscaling.enabled` is true, and is %s. "
+      "write: `autoscaling.minReplicas` must be at least 2 while `autoscaling.enabled` is true, and is %s. "
       "It renders as the ScaledObject's `minReplicaCount`, and below 2 the service can run on one pod or "
       "none, which D55 forbids. Write 2 or more, or set `autoscaling.enabled: false`."))
       (toJson .Values.autoscaling.minReplicas)) }}
 {{- end }}
 {{- if lt (int64 .Values.autoscaling.maxReplicas) (int64 .Values.autoscaling.minReplicas) }}
 {{- fail (printf (join "" (list
-      "skeleton: `autoscaling.maxReplicas` must be at least `autoscaling.minReplicas` while `autoscaling.enabled` "
+      "write: `autoscaling.maxReplicas` must be at least `autoscaling.minReplicas` while `autoscaling.enabled` "
       "is true, and is %s against %s. They render as the ScaledObject's `maxReplicaCount` and "
       "`minReplicaCount`, and a ceiling below the floor is a ScaledObject KEDA cannot scale. Raise "
       "`autoscaling.maxReplicas`, or set `autoscaling.enabled: false`."))

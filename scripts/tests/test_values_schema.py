@@ -1,7 +1,7 @@
 """What `chart/values.schema.json` closes, and what it leaves for render-checks.yaml.
 
 ADR-0847 rules closed schemas; render checks own types. ADR-0850 rules closure is
-PER CHART: this file closes only the keys `skeleton` itself owns, and declares
+PER CHART: this file closes only the keys `write` itself owns, and declares
 `global` open — the key every subchart the parent's coalesced tree receives,
 whether or not THIS chart's own templates read `.Values.global` (measured: an
 undeclared `global` refuses the parent's own default render).
@@ -11,11 +11,11 @@ UNTYPED CLOSURE AT EVERY BLOCK, TYPED NOWHERE. A mapping in `values.yaml` become
 scalar or `null` written where a block belongs passes THIS schema and reaches the
 render check instead: `autoscaling: "x"` is `test_render_checks.py`'s territory
 (measured on iam#90 and the ledger-sweep draft: the `must be a map` sentence, no
-schema line). A LEAF is `{}` — no type, no enum, no default, no required. `skeleton`
+schema line). A LEAF is `{}` — no type, no enum, no default, no required. `write`
 ships no retained typed leaf today (unlike gateway's `toolsPoll.intervalSeconds`
 or the twins' `database.migrationLockTimeoutSeconds`), so nothing here is
 exempted from that rule, and `required` on any new key is explicitly OUT OF
-SCOPE for this PR — `tls.enabled` and `skeletonDb.tls.enabled` get `required` in
+SCOPE for this PR — `tls.enabled` and `writeDb.tls.enabled` get `required` in
 C-SVb (ADR-0845, ADR-0857/K-8), never in D-S.
 
 THE TWO EXTRAS (keys `values.yaml` omits by design, found by grepping
@@ -109,15 +109,15 @@ OPEN_VALUES_PATHS = ("resources", "rollingUpdate")
 # (ADR-0847), because a schema `type: string` or `enum` would pre-empt the
 # named refusal a bare `off` needs — YAML reads it as `false` (coordinator
 # convention item 1). BOOLEAN_SWITCHES is the typed subset.
-REQUIRED_NO_DEFAULT = ("tls.enabled", "skeletonDb.tls.enabled", "tls.clientAuth")
-BOOLEAN_SWITCHES = ("tls.enabled", "skeletonDb.tls.enabled")
+REQUIRED_NO_DEFAULT = ("tls.enabled", "writeDb.tls.enabled", "tls.clientAuth")
+BOOLEAN_SWITCHES = ("tls.enabled", "writeDb.tls.enabled")
 
 # THE TYPED, BOUNDED, REQUIRED LEAVES THAT DO SHIP A DEFAULT. Each is
 # `type: integer` with a `minimum` and `maximum`, and its parent lists it under
 # `required`. Unlike REQUIRED_NO_DEFAULT each IS in `chart/values.yaml` (an
 # explicit value, never compiled in).
 #
-# `skeletonDb.requestTimeoutSeconds` (ADR-0925 Q-C1, ledger 1490; default 14 under
+# `writeDb.requestTimeoutSeconds` (ADR-0925 Q-C1, ledger 1490; default 14 under
 # ADR-1006): the bounds are `yadgar_dial`'s `min_request_timeout()` and
 # `max_request_timeout()`; `tests/chart_request_timeout.rs` holds them to the
 # pinned crate.
@@ -126,7 +126,7 @@ BOOLEAN_SWITCHES = ("tls.enabled", "skeletonDb.tls.enabled")
 # `ServerLimits::*` ranges; `tests/chart_server_limits.rs` holds them to the
 # pinned crate.
 REQUIRED_BOUNDED_INTEGER = {
-    "skeletonDb.requestTimeoutSeconds": (14, 59),
+    "writeDb.requestTimeoutSeconds": (14, 59),
     "server.limits.maxConcurrentStreams": (1, 10000),
     "server.limits.keepaliveIntervalSeconds": (1, 3600),
     "server.limits.keepaliveTimeoutSeconds": (1, 600),
@@ -148,7 +148,7 @@ def helm(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 def render(*arguments: str) -> subprocess.CompletedProcess[str]:
     # `-f CI_VALUES` FIRST, ALWAYS, WHEN THE FILE EXISTS (ADR-0845, C-SVb):
-    # `tls.enabled` and `skeletonDb.tls.enabled` carry no default any more, and
+    # `tls.enabled` and `writeDb.tls.enabled` carry no default any more, and
     # this chart's own `ci/values.yaml` is the one place that states the
     # baseline every other render in this file renders against — the same
     # contract `chart_values_override.py` documents for the shared
@@ -303,7 +303,7 @@ def test_no_type_enum_default_or_required_anywhere():
 
 
 def test_the_retained_leaves_are_untyped_task_ships_none():
-    """`skeleton` carries no typed leaf OTHER than the two BOOLEAN_SWITCHES
+    """`write` carries no typed leaf OTHER than the two BOOLEAN_SWITCHES
     ADR-0845/C-SVb typed on purpose (unlike gateway's `toolsPoll` or the
     twins' `migrationLockTimeoutSeconds`), so every OTHER leaf here is `{}`
     — `tls.clientAuth` included — and this is a census, not a spot check.
@@ -439,7 +439,7 @@ def test_two_levels_down_typo_is_refused_by_name(tmp_path):
     assert "namespac" in result.stderr
 
 
-# ── RED CASES: `tls.enabled` AND `skeletonDb.tls.enabled` CARRY NO DEFAULT (ADR-0845) ──
+# ── RED CASES: `tls.enabled` AND `writeDb.tls.enabled` CARRY NO DEFAULT (ADR-0845) ──
 #
 # Schema refusals below assert the stable WRAPPER sentence plus the key and
 # its path segment only, never helm's per-leaf wording — measured identical
@@ -452,12 +452,12 @@ SCHEMA_REFUSAL_WRAPPER = "values don't meet the specifications of the schema(s)"
 
 @pytest.mark.parametrize(
     ("key", "parent", "var"),
-    [("tls", "tls", "LISTEN_TLS_ENABLED"), ("skeletonDb", "skeletonDb.tls", "SKELETON_DB_TLS_ENABLED")],
+    [("tls", "tls", "LISTEN_TLS_ENABLED"), ("writeDb", "writeDb.tls", "WRITE_DB_TLS_ENABLED")],
 )
 def test_enabled_wrong_type_is_refused_by_the_schema_naming_key_and_path(
     tmp_path, key, parent, var
 ):
-    body = {key: {"enabled": "true"}} if key == "tls" else {"skeletonDb": {"tls": {"enabled": "true"}}}
+    body = {key: {"enabled": "true"}} if key == "tls" else {"writeDb": {"tls": {"enabled": "true"}}}
     result = render("-f", values_file(tmp_path, f"wt-{key}", body))
     assert result.returncode != 0, result.stdout
     assert SCHEMA_REFUSAL_WRAPPER in result.stderr, result.stderr
@@ -465,7 +465,7 @@ def test_enabled_wrong_type_is_refused_by_the_schema_naming_key_and_path(
     assert parent.split(".")[-1] in result.stderr or parent in result.stderr
 
 
-@pytest.mark.parametrize("path", ["tls", "skeletonDb"])
+@pytest.mark.parametrize("path", ["tls", "writeDb"])
 def test_enabled_null_is_refused_by_the_schema_naming_the_key(tmp_path, path):
     """`enabled: null` is NOT the same shape as the whole block set to null,
     below: `values.yaml` carries no default for `enabled` any more, so
@@ -474,7 +474,7 @@ def test_enabled_null_is_refused_by_the_schema_naming_the_key(tmp_path, path):
     merged values as a value, and the schema refuses it as the wrong type
     rather than as a missing key.
     """
-    body = {"tls": {"enabled": None}} if path == "tls" else {"skeletonDb": {"tls": {"enabled": None}}}
+    body = {"tls": {"enabled": None}} if path == "tls" else {"writeDb": {"tls": {"enabled": None}}}
     result = render("-f", values_file(tmp_path, f"null-{path}", body))
     assert result.returncode != 0, result.stdout
     assert SCHEMA_REFUSAL_WRAPPER in result.stderr, result.stderr
@@ -493,14 +493,14 @@ def test_tls_block_null_is_refused_naming_tls_by_the_render_check(tmp_path):
     assert "`tls` is absent from the values, so `tls.enabled` cannot be read" in result.stderr
 
 
-def test_skeleton_db_tls_block_null_is_refused_naming_skeleton_db_tls_by_the_render_check(tmp_path):
+def test_write_db_tls_block_null_is_refused_naming_write_db_tls_by_the_render_check(tmp_path):
     result = render(
-        "-f", values_file(tmp_path, "skeletondb-tls-null-block", "skeletonDb:\n  tls:\n")
+        "-f", values_file(tmp_path, "writedb-tls-null-block", "writeDb:\n  tls:\n")
     )
     assert result.returncode != 0, result.stdout
     assert (
-        "`skeletonDb.tls.enabled` cannot be read" in result.stderr
-        or "`skeletonDb.tls` is absent" in result.stderr
+        "`writeDb.tls.enabled` cannot be read" in result.stderr
+        or "`writeDb.tls` is absent" in result.stderr
     )
 
 
@@ -530,14 +530,14 @@ def deployment_env(stdout: str) -> dict[str, str]:
 def test_k1_unconditional_render_matches_the_switch(tmp_path, enabled):
     body = {
         "tls": {"enabled": enabled, "clientAuth": "off"},
-        "skeletonDb": {"tls": {"enabled": enabled}},
+        "writeDb": {"tls": {"enabled": enabled}},
     }
     result = render("-f", values_file(tmp_path, f"k1-{enabled}", body))
     assert result.returncode == 0, result.stderr
     env = deployment_env(result.stdout)
     want = "1" if enabled else "0"
     assert env["LISTEN_TLS_ENABLED"] == want, env
-    assert env["SKELETON_DB_TLS_ENABLED"] == want, env
+    assert env["WRITE_DB_TLS_ENABLED"] == want, env
     # B-U5: the mode renders UNCONDITIONALLY too — the binary refuses its
     # absence whether or not TLS is on.
     assert env["LISTEN_TLS_CLIENT_AUTH"] == "off", env
@@ -553,7 +553,7 @@ def test_k1_unconditional_render_matches_the_switch(tmp_path, enabled):
 # gate — `tls.enabled` true AND `tls.clientCaSecret` truthy — and a verifying
 # mode the binary would refuse at boot is refused here at render instead.
 
-CLIENT_CA = {"clientCaSecret": "skeleton-client-ca", "clientCaSecretKey": "ca.crt"}
+CLIENT_CA = {"clientCaSecret": "write-client-ca", "clientCaSecretKey": "ca.crt"}
 
 
 def without_ci_values(*arguments: str) -> subprocess.CompletedProcess[str]:
@@ -563,7 +563,7 @@ def without_ci_values(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_client_auth_absent_is_refused_by_the_schema_naming_the_key(tmp_path):
-    body = {"tls": {"enabled": True}, "skeletonDb": {"tls": {"enabled": True}}}
+    body = {"tls": {"enabled": True}, "writeDb": {"tls": {"enabled": True}}}
     result = without_ci_values("-f", values_file(tmp_path, "ca-absent", body))
     assert result.returncode != 0, result.stdout
     assert SCHEMA_REFUSAL_WRAPPER in result.stderr, result.stderr
@@ -580,7 +580,7 @@ def test_client_auth_absent_is_refused_by_the_render_check_where_no_schema_runs(
     schema = json.loads((copy / "values.schema.json").read_text())
     schema["properties"]["tls"]["required"] = ["enabled"]
     (copy / "values.schema.json").write_text(json.dumps(schema))
-    body = {"tls": {"enabled": True}, "skeletonDb": {"tls": {"enabled": True}}}
+    body = {"tls": {"enabled": True}, "writeDb": {"tls": {"enabled": True}}}
     result = helm("template", "x", str(copy), "-f", values_file(tmp_path, "ca-absent-k1", body))
     assert result.returncode != 0, result.stdout
     assert "`tls.clientAuth` is absent" in result.stderr
@@ -677,7 +677,7 @@ def test_a_verifying_mode_renders_the_mode_and_the_client_ca(tmp_path, mode):
     assert mounts["client-ca"]["mountPath"] == "/var/run/config/client-ca"
     volumes = {v["name"]: v for v in pod["volumes"]}
     secret = volumes["client-ca"]["secret"]
-    assert secret["secretName"] == "skeleton-client-ca"
+    assert secret["secretName"] == "write-client-ca"
     assert secret["items"] == [{"key": "ca.crt", "path": "ca.crt"}]
     assert "optional" not in secret
 
@@ -788,7 +788,7 @@ def test_dropping_tls_required_degrades_the_bare_lint_message(tmp_path):
     shutil.copytree(CHART, copy)
     schema = json.loads((copy / "values.schema.json").read_text())
     schema["properties"]["tls"]["required"] = []
-    schema["properties"]["skeletonDb"]["properties"]["tls"]["required"] = []
+    schema["properties"]["writeDb"]["properties"]["tls"]["required"] = []
     (copy / "values.schema.json").write_text(json.dumps(schema))
 
     result = subprocess.run(
@@ -894,7 +894,7 @@ def test_the_default_render_is_unchanged(tmp_path):
 def test_the_suite_reads_the_chart_this_repository_ships():
     assert CHART == REPO / "chart", CHART
     assert SCHEMA.exists(), SCHEMA
-    assert yaml.safe_load((CHART / "Chart.yaml").read_text())["name"] == "skeleton"
+    assert yaml.safe_load((CHART / "Chart.yaml").read_text())["name"] == "write"
 
 
 # ── server.limits (ADR-1006) ─────────────────────────────────────────────────
