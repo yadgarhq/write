@@ -91,7 +91,7 @@ stated in terms of one chart's count arrives false in the next.
 WHAT DIFFERS FROM THE `iam-db` REFERENCE, so a reader diffing the two meets the
 list rather than reconstructing it:
 
-  - the template name is `skeleton.require-api`, not `iam-db.require-api` and not
+  - the template name is `write.require-api`, not `iam-db.require-api` and not
     `platform.require-api`. Helm template names are GLOBAL across a chart tree, and
     the parent renders every module chart in ONE namespace — one name shared between
     every chart that copies this partial is a collision that is invisible in each of
@@ -132,7 +132,7 @@ CHART = REPO / "chart"
 # THE CHART'S OWN NAME, and the prefix of the template this chart defines. Helm
 # template names are global across a chart tree (module docstring), so this prefix
 # is what keeps the module charts from defining one name between them.
-CHART_NAME = "skeleton"
+CHART_NAME = "write"
 
 # The toggle turned on for every render that must REACH the check. There is no
 # adopter values file in this repository, and one is not added: the adopter block
@@ -260,7 +260,7 @@ def red_api_versions(declared: Iterable[str], under_test: str) -> tuple[str, ...
 
 def render(chart: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     # `-f <chart>/ci/values.yaml` FIRST, ALWAYS, WHEN THE FILE EXISTS (ADR-0845,
-    # C-SVb): `tls.enabled` and `skeletonDb.tls.enabled` carry no default any
+    # C-SVb): `tls.enabled` and `writeDb.tls.enabled` carry no default any
     # more, so every bare render in this file needs the baseline this
     # chart's own `ci/values.yaml` states — read relative to WHICHEVER
     # `chart` directory is passed in, because several callers here render a

@@ -6,7 +6,7 @@
 //! watch, that an identical-bytes swap does not, that an unreadable mount is
 //! survived, that the leaf rather than the issuer is what the gauge reports.
 //! None of that is repeated here. What is here is the claim only this repository
-//! can make: **a `skeleton` configured this way reads exactly these files, so
+//! can make: **a `write` configured this way reads exactly these files, so
 //! exactly these files are watched.**
 //!
 //! **THE MUTANT THIS FILE EXISTS TO KILL.** The watch set used to be two builder
@@ -15,7 +15,7 @@
 //! a process that would never notice that file rotating. The old
 //! `tests/tls_rotation.rs` could not catch it: it rebuilt the same assembly by
 //! hand, so `main.rs` and the test could disagree while both stayed green. Every
-//! case below goes through [`yadgar_skeleton::rotate::watch_set`] — the SAME
+//! case below goes through [`yadgar_write::rotate::watch_set`] — the SAME
 //! function `main.rs` calls — so a member deleted from that list turns this red.
 //!
 //! CERTIFICATES ARE MINTED PER RUN, for the reason `tests/serve_tls.rs` gives: a
@@ -33,11 +33,11 @@ use rcgen::{
     ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
 };
 
-use yadgar_skeleton::rotate::{
+use yadgar_write::rotate::{
     self, Configuration, Presented, CERTIFICATE_NOT_AFTER, WATCHED_FILES_UNREADABLE,
 };
-use yadgar_skeleton::serve::{self, ServerTls};
-use yadgar_skeleton::upstream::{self, UpstreamTls};
+use yadgar_write::serve::{self, ServerTls};
+use yadgar_write::upstream::{self, UpstreamTls};
 
 /// The leaf's expiry, and the issuing authority's — DELIBERATELY DIFFERENT and
 /// deliberately a decade apart. cert-manager writes the leaf first and the chain
@@ -55,7 +55,7 @@ const CLIENT_NOT_AFTER: i64 = 1_844_640_000; // 2028-06-15T00:00:00Z
 /// contents.
 type Generation = Vec<(String, String)>;
 
-/// A serving certificate and its key, the CA bundle `skeleton-db` is verified
+/// A serving certificate and its key, the CA bundle `write-db` is verified
 /// against, and the client identity this service presents on that hop — a whole
 /// mount's worth of files.
 ///
@@ -67,10 +67,9 @@ fn generation(san: &str) -> Generation {
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     ca_params.not_after = date_time_ymd(2037, 6, 15);
-    ca_params.distinguished_name.push(
-        DnType::CommonName,
-        "yadgar-skeleton assembly test authority",
-    );
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "yadgar-write assembly test authority");
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
     let key = KeyPair::generate().unwrap();
@@ -125,7 +124,7 @@ struct Mount {
 
 impl Mount {
     fn new(files: &Generation) -> Self {
-        let root = std::env::temp_dir().join(format!("yadgar-skeleton-assembly-{}", unique()));
+        let root = std::env::temp_dir().join(format!("yadgar-write-assembly-{}", unique()));
         std::fs::create_dir(&root).unwrap();
         let generation = root.join(format!("..{}", unique()));
         std::fs::create_dir(&generation).unwrap();
@@ -223,7 +222,7 @@ fn concurrent_names_are_all_distinct() {
 /// ConfigMaps land in separate directories in the real deployment and nothing
 /// here should suggest otherwise.
 fn configuration(body: &str) -> Configuration {
-    let root = std::env::temp_dir().join(format!("yadgar-skeleton-assembly-config-{}", unique()));
+    let root = std::env::temp_dir().join(format!("yadgar-write-assembly-config-{}", unique()));
     std::fs::create_dir_all(root.join("shared")).unwrap();
     std::fs::write(root.join("shared").join("shared.yaml"), body).unwrap();
     Configuration::under(root)
@@ -273,7 +272,7 @@ fn listener_with(mount: &Mount, mode: &str, client_ca: Option<&str>) -> ServerTl
 /// watched — a Secret staged ahead of the flip changes nothing.
 #[test]
 fn a_verifying_listener_watches_its_client_ca_and_off_does_not() {
-    let mount = Mount::new(&generation("skeleton"));
+    let mount = Mount::new(&generation("write"));
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
 
     for mode in ["optional", "required"] {
@@ -302,24 +301,24 @@ fn a_verifying_listener_watches_its_client_ca_and_off_does_not() {
     );
 }
 
-/// How `skeleton-db` is verified, and who this service says it is on that hop.
+/// How `write-db` is verified, and who this service says it is on that hop.
 fn upstream_tls(mount: &Mount) -> UpstreamTls {
     let vars = [
-        ("SKELETON_DB_TLS_ENABLED".to_string(), "1".to_string()),
+        ("WRITE_DB_TLS_ENABLED".to_string(), "1".to_string()),
         (
-            "SKELETON_DB_TLS_CA_FILE".to_string(),
+            "WRITE_DB_TLS_CA_FILE".to_string(),
             mount.path("ca.pem").display().to_string(),
         ),
         (
-            "SKELETON_DB_TLS_CLIENT_CERT_FILE".to_string(),
+            "WRITE_DB_TLS_CLIENT_CERT_FILE".to_string(),
             mount.path("client.pem").display().to_string(),
         ),
         (
-            "SKELETON_DB_TLS_CLIENT_KEY_FILE".to_string(),
+            "WRITE_DB_TLS_CLIENT_KEY_FILE".to_string(),
             mount.path("client-key.pem").display().to_string(),
         ),
     ];
-    UpstreamTls::from_lookup(upstream::SKELETON_DB, move |k| {
+    UpstreamTls::from_lookup(upstream::WRITE_DB, move |k| {
         vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
     })
     .expect("a complete configuration")
@@ -337,7 +336,7 @@ fn upstream_tls(mount: &Mount) -> UpstreamTls {
 /// fold produces now that step 2a joins it to the set unconditionally.
 #[test]
 fn the_watch_set_holds_every_file_this_deployment_configured() {
-    let mount = Mount::new(&generation("skeleton"));
+    let mount = Mount::new(&generation("write"));
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
 
     assert_eq!(
@@ -355,8 +354,8 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
             mount.path("client-key.pem").as_path(),
             config.path(),
         ],
-        "a fully configured `skeleton` reads six files at boot: the listener's leaf and its \
-         key, the bundle `skeleton-db` is verified against, the client identity presented on \
+        "a fully configured `write` reads six files at boot: the listener's leaf and its \
+         key, the bundle `write-db` is verified against, the client identity presented on \
          that hop (ADR-0516), and the mounted configuration document every service now \
          watches (step 2a)"
     );
@@ -370,7 +369,7 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
 /// and pass an assertion that only checked one.
 #[test]
 fn each_certificate_is_reported_as_the_one_it_is() {
-    let mount = Mount::new(&generation("skeleton"));
+    let mount = Mount::new(&generation("write"));
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
     let inputs = rotate::watch_set(
         Some(&listener_tls(&mount)),
@@ -397,7 +396,7 @@ fn each_certificate_is_reported_as_the_one_it_is() {
 /// ships a default for it.
 #[test]
 fn each_configured_half_contributes_on_its_own() {
-    let mount = Mount::new(&generation("skeleton"));
+    let mount = Mount::new(&generation("write"));
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
 
     assert_eq!(
@@ -421,13 +420,13 @@ fn each_configured_half_contributes_on_its_own() {
     // TLS ON, NO CLIENT IDENTITY — the state a cut-over passes through, and the
     // one shipped as the default. The CA bundle is watched; nothing else is.
     let vars = [
-        ("SKELETON_DB_TLS_ENABLED".to_string(), "1".to_string()),
+        ("WRITE_DB_TLS_ENABLED".to_string(), "1".to_string()),
         (
-            "SKELETON_DB_TLS_CA_FILE".to_string(),
+            "WRITE_DB_TLS_CA_FILE".to_string(),
             mount.path("ca.pem").display().to_string(),
         ),
     ];
-    let server_only = UpstreamTls::from_lookup(upstream::SKELETON_DB, move |k| {
+    let server_only = UpstreamTls::from_lookup(upstream::WRITE_DB, move |k| {
         vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
     })
     .expect("a complete configuration")
@@ -452,7 +451,7 @@ fn each_configured_half_contributes_on_its_own() {
     );
 }
 
-/// THE GAUGE THIS PROCESS PUBLISHES SAYS `service = "skeleton"`.
+/// THE GAUGE THIS PROCESS PUBLISHES SAYS `service = "write"`.
 ///
 /// The metric NAME belongs to the crate and is asserted there. What belongs here
 /// is the label a dashboard selects this service on: `SERVICE` is a constant in
@@ -462,7 +461,7 @@ fn each_configured_half_contributes_on_its_own() {
 /// `export_not_after` is synchronous, so there is no runtime to involve.
 #[test]
 fn the_gauge_names_this_service_and_each_certificate_it_holds() {
-    let mount = Mount::new(&generation("skeleton"));
+    let mount = Mount::new(&generation("write"));
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
     let recorder = DebuggingRecorder::new();
     let snapshotter: Snapshotter = recorder.snapshotter();
@@ -509,14 +508,14 @@ fn the_gauge_names_this_service_and_each_certificate_it_holds() {
         vec![
             (
                 vec![
-                    ("service".to_string(), "skeleton".to_string()),
+                    ("service".to_string(), "write".to_string()),
                     ("kind".to_string(), "client".to_string()),
                 ],
                 CLIENT_NOT_AFTER as f64
             ),
             (
                 vec![
-                    ("service".to_string(), "skeleton".to_string()),
+                    ("service".to_string(), "write".to_string()),
                     ("kind".to_string(), "serving".to_string()),
                 ],
                 LEAF_NOT_AFTER as f64
@@ -539,7 +538,7 @@ fn the_gauge_names_this_service_and_each_certificate_it_holds() {
 ///
 /// **THE FILE REMOVED HERE IS THE CLIENT KEY.** It carries no expiry of its
 /// own, so the case above cannot speak for it at all — and it is half of the
-/// identity whose loss stops this service reaching `skeleton-db` (ADR-0516).
+/// identity whose loss stops this service reaching `write-db` (ADR-0516).
 ///
 /// **NOTHING IS REGISTERED FOR IT AT THE SERVICE END, and this is the check that
 /// says so rather than an assumption.** `yadgar_telemetry::metrics::install_prometheus`
@@ -551,7 +550,7 @@ fn the_gauge_names_this_service_and_each_certificate_it_holds() {
 /// A plain `#[test]`, for the reason the case above gives.
 #[test]
 fn the_unreadable_gauge_carries_this_service_and_is_published_at_zero_too() {
-    let mount = Mount::new(&generation("skeleton"));
+    let mount = Mount::new(&generation("write"));
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
     let inputs = rotate::watch_set(
         Some(&listener_tls(&mount)),
@@ -603,7 +602,7 @@ fn the_unreadable_gauge_carries_this_service_and_is_published_at_zero_too() {
             .collect();
         assert_eq!(
             labels,
-            vec![("service".to_string(), "skeleton".to_string())],
+            vec![("service".to_string(), "write".to_string())],
             "a path label would make this metric's cardinality a property of a \
              deployment's configuration"
         );

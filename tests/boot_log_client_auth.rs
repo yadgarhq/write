@@ -1,5 +1,5 @@
-//! The "skeleton listening" line names which `ClientAuth` mode the listener is
-//! running under (ledger 1422, mirroring skeleton-db#87/db810a3).
+//! The "write listening" line names which `ClientAuth` mode the listener is
+//! running under (ledger 1422, mirroring write-db#87/db810a3).
 //!
 //! **WHY A SECOND CASE BESIDE `off`.** A test that only boots with
 //! `LISTEN_TLS_CLIENT_AUTH=off` and asserts the field reads `"off"` stays
@@ -7,7 +7,7 @@
 //! the exact mutation `map_or(ClientAuth::Off, ..)` would collapse to if the
 //! `Some` arm were ever dropped. [`a_verifying_listener_reports_its_own_mode`]
 //! boots with `optional` instead, so the field can only read right if the
-//! value actually came from the configured [`yadgar_skeleton::serve::ServerTls`].
+//! value actually came from the configured [`yadgar_write::serve::ServerTls`].
 //!
 //! **WHY THE REAL BINARY, THROUGH [`support::Booted`].** The field is written
 //! by one `tracing::info!` call inside `serve_until_drained`, which a unit
@@ -31,12 +31,12 @@ use std::sync::OnceLock;
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, DnType, IsCa, KeyPair};
 use support::{cleartext_env, Booted, BOOT_DEADLINE};
 
-/// Parse the JSON line the binary wrote for its "skeleton listening" event and
+/// Parse the JSON line the binary wrote for its "write listening" event and
 /// return the string value of `fields.<key>`, or fail naming what was there
 /// instead.
 fn field(line: &str, key: &str) -> String {
     let value: serde_json::Value = serde_json::from_str(line)
-        .unwrap_or_else(|e| panic!("the \"skeleton listening\" line was not JSON: {e}\n{line}"));
+        .unwrap_or_else(|e| panic!("the \"write listening\" line was not JSON: {e}\n{line}"));
     value["fields"][key]
         .as_str()
         .unwrap_or_else(|| panic!("fields.{key} is not a JSON string in: {line}"))
@@ -46,8 +46,8 @@ fn field(line: &str, key: &str) -> String {
 #[test]
 fn a_cleartext_listener_reports_client_auth_off() {
     let mut booted = Booted::start(&cleartext_env());
-    let line = booted.wait_for_line("the \"skeleton listening\" line", BOOT_DEADLINE, |l| {
-        l.contains("\"skeleton listening\"")
+    let line = booted.wait_for_line("the \"write listening\" line", BOOT_DEADLINE, |l| {
+        l.contains("\"write listening\"")
     });
     assert_eq!(field(&line, "client_auth"), "off");
 }
@@ -67,10 +67,9 @@ fn pki(san: &str) -> Pki {
     let ca_key = KeyPair::generate().unwrap();
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    ca_params.distinguished_name.push(
-        DnType::CommonName,
-        "yadgar-skeleton boot-log test authority",
-    );
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "yadgar-write boot-log test authority");
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
     let key = KeyPair::generate().unwrap();
@@ -106,7 +105,7 @@ fn run_id() -> u128 {
 fn unique_name() -> String {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     format!(
-        "yadgar-skeleton-boot-log-{}-{}-{}.pem",
+        "yadgar-write-boot-log-{}-{}-{}.pem",
         std::process::id(),
         run_id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
@@ -150,7 +149,7 @@ fn a_verifying_listener_reports_its_own_mode() {
     // `cleartext_env` states `LISTEN_TLS_ENABLED=0` and `..CLIENT_AUTH=off`;
     // both are overridden below. `Booted::start` takes the last value for a
     // repeated key (`Command::envs` does), so appending the verifying values
-    // after the cleartext ones is enough — every untouched key (`SKELETON_DB_*`,
+    // after the cleartext ones is enough — every untouched key (`WRITE_DB_*`,
     // `METRICS_LISTEN`) is kept exactly as the fixture states it.
     let mut vars: Vec<(&str, &str)> = cleartext_env();
     vars.extend([
@@ -162,8 +161,8 @@ fn a_verifying_listener_reports_its_own_mode() {
     ]);
 
     let mut booted = Booted::start(&vars);
-    let line = booted.wait_for_line("the \"skeleton listening\" line", BOOT_DEADLINE, |l| {
-        l.contains("\"skeleton listening\"")
+    let line = booted.wait_for_line("the \"write listening\" line", BOOT_DEADLINE, |l| {
+        l.contains("\"write listening\"")
     });
     assert_eq!(field(&line, "client_auth"), "optional");
 }

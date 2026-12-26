@@ -1,4 +1,4 @@
-//! `skeleton` — the skeleton module's logic service.
+//! `write` — the write module's logic service.
 //!
 //! **It holds no store, and that absence is the design (D4).** There is no sqlx
 //! and no `yadgar-store` in this crate's dependency tree: a logic service reaches

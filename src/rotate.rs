@@ -61,7 +61,7 @@ use yadgar_lifecycle::serve_tls::ServerTls;
 /// A module constant here, where `iam` reads `crate::service::SERVICE`. That is
 /// a difference of where the name is kept, never of what it is: a dashboard
 /// selects on this string.
-const SERVICE: &str = "skeleton";
+const SERVICE: &str = "write";
 
 // THE LISTENER'S MATERIAL IS `yadgar-lifecycle`'s OWN IMPL now (B-U5): the
 // lifted `ServerTls` implements `Material` beside the type — its certificate,
@@ -69,7 +69,7 @@ const SERVICE: &str = "skeleton";
 // verifying mode reads it. `tests/assembly.rs` asserts all three through
 // `watch_set` below.
 
-/// The CA bundle `skeleton-db`'s certificate is verified against, AND the client
+/// The CA bundle `write-db`'s certificate is verified against, AND the client
 /// certificate this service presents to it.
 ///
 /// **BOTH HALVES, and the second one is the load-bearing member.** The client

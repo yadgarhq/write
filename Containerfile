@@ -28,7 +28,7 @@ RUN cargo build --release --target x86_64-unknown-linux-musl
 
 # hadolint ignore=DL3007
 FROM ghcr.io/yadgarhq/runtime:latest
-COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/yadgar-skeleton /yadgar-skeleton
+COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/yadgar-write /yadgar-write
 
 # The runtime base already declares this (D63). Repeating it is deliberate: a
 # static scanner reads THIS file and cannot follow the base image, so without the
@@ -36,4 +36,4 @@ COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/yadgar-skeleto
 # of base cannot silently drop the guarantee.
 USER 65532:65532
 EXPOSE 50052
-ENTRYPOINT ["/yadgar-skeleton"]
+ENTRYPOINT ["/yadgar-write"]
