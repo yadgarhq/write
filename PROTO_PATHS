@@ -1,0 +1,10 @@
+# What this module vendors from yadgarhq/proto (D70). `make proto` exports these
+# packages at the tag in PROTO_VERSION; CI runs the same export and fails on any
+# difference.
+#
+# THE SKELETON VENDORS ONLY yadgar/common/v1, and generates nothing from it: it
+# has no build.rs. The file is here for two reasons. It is the line a module
+# extends with its own package (then copy build.rs from yadgarhq/task or
+# task-db). And the shared CI installs protoc only when PROTO_VERSION exists,
+# while yadgar-telemetry's build script needs protoc.
+yadgar/common/v1
