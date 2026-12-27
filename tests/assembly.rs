@@ -55,7 +55,7 @@ const CLIENT_NOT_AFTER: i64 = 1_844_640_000; // 2028-06-15T00:00:00Z
 /// contents.
 type Generation = Vec<(String, String)>;
 
-/// A serving certificate and its key, the CA bundle `write-db` is verified
+/// A serving certificate and its key, the CA bundle `queue` is verified
 /// against, and the client identity this service presents on that hop — a whole
 /// mount's worth of files.
 ///
@@ -301,24 +301,24 @@ fn a_verifying_listener_watches_its_client_ca_and_off_does_not() {
     );
 }
 
-/// How `write-db` is verified, and who this service says it is on that hop.
+/// How `queue` is verified, and who this service says it is on that hop.
 fn upstream_tls(mount: &Mount) -> UpstreamTls {
     let vars = [
-        ("WRITE_DB_TLS_ENABLED".to_string(), "1".to_string()),
+        ("QUEUE_TLS_ENABLED".to_string(), "1".to_string()),
         (
-            "WRITE_DB_TLS_CA_FILE".to_string(),
+            "QUEUE_TLS_CA_FILE".to_string(),
             mount.path("ca.pem").display().to_string(),
         ),
         (
-            "WRITE_DB_TLS_CLIENT_CERT_FILE".to_string(),
+            "QUEUE_TLS_CLIENT_CERT_FILE".to_string(),
             mount.path("client.pem").display().to_string(),
         ),
         (
-            "WRITE_DB_TLS_CLIENT_KEY_FILE".to_string(),
+            "QUEUE_TLS_CLIENT_KEY_FILE".to_string(),
             mount.path("client-key.pem").display().to_string(),
         ),
     ];
-    UpstreamTls::from_lookup(upstream::WRITE_DB, move |k| {
+    UpstreamTls::from_lookup(upstream::QUEUE, move |k| {
         vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
     })
     .expect("a complete configuration")
@@ -355,7 +355,7 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
             config.path(),
         ],
         "a fully configured `write` reads six files at boot: the listener's leaf and its \
-         key, the bundle `write-db` is verified against, the client identity presented on \
+         key, the bundle `queue` is verified against, the client identity presented on \
          that hop (ADR-0516), and the mounted configuration document every service now \
          watches (step 2a)"
     );
@@ -420,13 +420,13 @@ fn each_configured_half_contributes_on_its_own() {
     // TLS ON, NO CLIENT IDENTITY — the state a cut-over passes through, and the
     // one shipped as the default. The CA bundle is watched; nothing else is.
     let vars = [
-        ("WRITE_DB_TLS_ENABLED".to_string(), "1".to_string()),
+        ("QUEUE_TLS_ENABLED".to_string(), "1".to_string()),
         (
-            "WRITE_DB_TLS_CA_FILE".to_string(),
+            "QUEUE_TLS_CA_FILE".to_string(),
             mount.path("ca.pem").display().to_string(),
         ),
     ];
-    let server_only = UpstreamTls::from_lookup(upstream::WRITE_DB, move |k| {
+    let server_only = UpstreamTls::from_lookup(upstream::QUEUE, move |k| {
         vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
     })
     .expect("a complete configuration")
@@ -538,7 +538,7 @@ fn the_gauge_names_this_service_and_each_certificate_it_holds() {
 ///
 /// **THE FILE REMOVED HERE IS THE CLIENT KEY.** It carries no expiry of its
 /// own, so the case above cannot speak for it at all — and it is half of the
-/// identity whose loss stops this service reaching `write-db` (ADR-0516).
+/// identity whose loss stops this service reaching `queue` (ADR-0516).
 ///
 /// **NOTHING IS REGISTERED FOR IT AT THE SERVICE END, and this is the check that
 /// says so rather than an assumption.** `yadgar_telemetry::metrics::install_prometheus`

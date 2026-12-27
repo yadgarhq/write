@@ -99,19 +99,16 @@ list rather than reconstructing it:
     parent's suite, which is the only place distinctness can be asserted. `CHART`
     below is the one place the name is written, and the `INVOCATION` regex and the
     two-check fixture are both built from it.
-  - the check is KEDA's rather than mariadb-operator's, behind `autoscaling.enabled`
+  - the check is KEDA's rather than mariadb-operator's, behind `autoscaling.keda.enabled`
     rather than `database.create`. This chart declares ONE check, so
     `EXPECTED_RENDER_CHECKS` is 1.
-  - NO GATEWAY API CHECK IS DECLARED, and the absence is a decision. A render check
-    may only ever sit behind a default-false toggle; `gateway.enabled` is the one
-    toggle in this estate that is true by default, so a check behind it would refuse
-    every offline render in the estate. The rule is about the toggle's DEFAULT, not
-    about the API group.
-  - `test_the_checks_are_unreachable_at_the_chart_defaults` cannot assert the
-    defaults render NOTHING, because this chart's defaults render a Deployment, a PodDisruptionBudget, a Service
-    and a ServiceAccount. It asserts instead that
-    they render no object of the checked group, and `test_autoscaling.py` carries the
-    count those objects are asserted against.
+  - NO GATEWAY API CHECK IS DECLARED, and the absence is a decision.
+  - THE KEDA TOGGLE IS TRUE BY DEFAULT (QU6, ADR-1702 QQ7), so the check is reachable
+    at the defaults. `chart/ci/api-versions.txt` declares the group for every shared
+    gate that renders offline (ADR-0806), and
+    `test_the_check_is_reachable_at_the_defaults_and_declared_for_offline_renders`
+    holds the declaration to the checks. `test_autoscaling.py` carries the objects
+    each mode renders.
 
 Run: python3 -m pytest scripts/tests/ -q
 """
@@ -137,7 +134,7 @@ CHART_NAME = "write"
 # The toggle turned on for every render that must REACH the check. There is no
 # adopter values file in this repository, and one is not added: the adopter block
 # belongs in the PARENT's `example/values.yaml`, not here.
-TOGGLE_ON = ("--set", "autoscaling.enabled=true")
+TOGGLE_ON = ("--set", "autoscaling.keda.enabled=true")
 
 # ── WHAT THE CHART DECLARES, WRITTEN DOWN ────────────────────────────────────
 # A LITERAL, for the reason every expected count in this estate is a literal: a
@@ -260,7 +257,7 @@ def red_api_versions(declared: Iterable[str], under_test: str) -> tuple[str, ...
 
 def render(chart: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     # `-f <chart>/ci/values.yaml` FIRST, ALWAYS, WHEN THE FILE EXISTS (ADR-0845,
-    # C-SVb): `tls.enabled` and `writeDb.tls.enabled` carry no default any
+    # C-SVb): `tls.enabled` and `queue.tls.enabled` carry no default any
     # more, so every bare render in this file needs the baseline this
     # chart's own `ci/values.yaml` states — read relative to WHICHEVER
     # `chart` directory is passed in, because several callers here render a
@@ -677,9 +674,8 @@ def test_a_bare_render_refuses_too_and_that_is_the_renderers_reason():
     named a group the target does have, which is the case the check exists to let
     through.
 
-    IT CARRIES `TOGGLE_ON`, and without it there is nothing to measure: at this
-    chart's defaults the check is unreachable and the bare render SUCCEEDS, which is
-    what `test_the_checks_are_unreachable_at_the_chart_defaults` asserts.
+    IT CARRIES `TOGGLE_ON`, though the toggle is on at this chart's defaults (QU6):
+    the case stays about the toggle, not about which default it ships.
 
     EXACTLY ONE DECLARED OPERATOR, NOT A NAMED ONE. `fail` aborts at the first failing
     check, so which operator a bare render names depends on the order of the
@@ -704,66 +700,44 @@ def test_a_bare_render_refuses_too_and_that_is_the_renderers_reason():
     assert f"--api-versions {group}" in bare.stderr, bare.stderr
 
 
-def test_the_checks_are_unreachable_at_the_chart_defaults():
-    """A render check may only ever sit behind a default-false toggle.
+def test_the_check_is_reachable_at_the_defaults_and_declared_for_offline_renders():
+    """THE TOGGLE IS ON BY DEFAULT HERE (QU6, ADR-1702 QQ7), so the KEDA check is
+    reachable at the chart's defaults. That is legal only because the group is
+    DECLARED in `chart/ci/api-versions.txt`, which every shared gate that renders
+    this chart offline reads (ADR-0806). Both halves are asserted: a bare default
+    render refuses naming the flag, and a default render with exactly the declared
+    groups renders, carrying an object of the checked group."""
+    bare = render(CHART)
+    assert bare.returncode != 0, bare.stdout
+    assert "--api-versions keda.sh/v1alpha1" in bare.stderr, bare.stderr
 
-    `.Capabilities.APIVersions.Has` is false for every group outside helm's
-    built-in list whenever there is no cluster, so a check reachable at the
-    defaults would refuse every offline render in the estate — `helm lint
-    --strict`, the shared `helm lint and render` hook, and every bare `helm
-    template` in every suite. This asserts the defaults render bare, with no
-    `--api-versions` and no `--set` at all.
-
-    IT CANNOT ASSERT THE DEFAULTS RENDER NOTHING, which is what the `platform`
-    reference this construction comes from asserts. This chart's defaults render
-    objects, and they must keep doing so —
-    `test_autoscaling.py::test_the_default_render_is_unchanged_and_creates_no_scaled_object`
-    is where that set is counted against a literal. What is asserted here is the half
-    that belongs to the render check: no object of a checked group is rendered at the
-    defaults, so no check was reached.
-
-    THE ASSERTION IS SCOPED TO THE CHECKED GROUPS, NEVER A CENSUS OF EVERY GROUP
-    RENDERED, so this case cannot see a NEW CRD-backed object added to this chart with
-    no render check beside it. That gap is named here rather than argued away.
-
-    A CENSUS IS NOT IMPOSSIBLE IN THIS ESTATE, AND SAYING SO WOULD BE FALSE. One is
-    DEPLOYED on the assembled tree: `yadgarhq/chart`'s
-    `test_parent_chart.py::test_the_defaults_render_exactly_one_crd_bearing_resource`
-    asserts an equality against the one-entry list
-    `[("gateway.networking.k8s.io/v1", "HTTPRoute", "gateway")]`, over an ALLOWLIST of
-    built-in groups so an unknown group fails safe as CRD-bearing. What a default-true
-    toggle forbids is the EMPTY-exemption form — `gateway.enabled` is the one such
-    toggle in this estate, and the HTTPRoute it renders is what a one-entry exemption
-    exists for. The rule is about the toggle's DEFAULT, not about the API group.
-
-    AND THAT DEPLOYED CENSUS CANNOT SEE THIS CHART'S SCALED OBJECT EITHER, because it
-    runs on the DEFAULT render, where `autoscaling.enabled` is false and no object of a
-    checked group exists. A census over the toggled-ON render is step 9's obligation.
-    """
-    defaults = render(CHART)
-    assert defaults.returncode == 0, defaults.stderr
-
-    declared = declared_checks(CHART)
-    rendered_groups = {document["apiVersion"] for document in objects(defaults.stdout)}
-    assert rendered_groups.isdisjoint(declared), (
-        f"the chart's DEFAULTS render objects from {sorted(rendered_groups & set(declared))}, "
-        f"a group a render check asks for — so the check is reachable at the defaults "
-        f"and every offline render in the estate refuses"
+    declaration = (CHART / "ci" / "api-versions.txt").read_text().splitlines()
+    declared_groups = sorted(
+        line.split("#", 1)[0].strip() for line in declaration if line.split("#", 1)[0].strip()
     )
+    declared = declared_checks(CHART)
+    assert declared_groups == sorted(declared), (
+        f"chart/ci/api-versions.txt declares {declared_groups} and the checks ask for "
+        f"{sorted(declared)}: every check reachable at the defaults must be declared"
+    )
+    defaults = render(CHART, *api_versions(declared_groups))
+    assert defaults.returncode == 0, defaults.stderr
+    rendered_groups = {document["apiVersion"] for document in objects(defaults.stdout)}
+    assert set(declared) <= rendered_groups, rendered_groups
 
 
-# ── THE SHAPE OF `autoscaling` AND `autoscaling.enabled`, LEDGER 1135 ────────────
+# ── THE SHAPE OF `autoscaling` AND `autoscaling.keda.enabled`, LEDGER 1135 ────────────
 # Both `templates/render-checks.yaml` and `templates/scaledobject.yaml` gated on
-# `{{- if .Values.autoscaling.enabled }}`, a BARE TRUTHINESS TEST. Measured
+# `{{- if .Values.autoscaling.keda.enabled }}`, a BARE TRUTHINESS TEST. Measured
 # identically on helm 3.20.2 and 4.3.0: that is FAIL-OPEN on a string —
-# `autoscaling.enabled: "false"` rendered a ScaledObject — and it is a RAW CRASH
+# `autoscaling.keda.enabled: "false"` rendered a ScaledObject — and it is a RAW CRASH
 # the moment `autoscaling` itself is not a map, because `.enabled` is then read off
 # a non-map value. ADR-0797 governs the `enabled` arm (`kindIs "bool"`, `hasKey`
 # first); ADR-0794 governs the `autoscaling` arm one level up, because `autoscaling`
 # is read as a BLOCK rather than a toggle (`kindIs "map"`, `hasKey` first).
 #
 # THE TABLE AND ARM NAMES ARE COPIED FROM `yadgarhq/iam#90` (ADR-0679), not
-# re-derived for this chart: both charts read `autoscaling.enabled` at the same
+# re-derived for this chart: both charts read `autoscaling.keda.enabled` at the same
 # dotted path behind the same two-level shape.
 
 KEDA_API_VERSIONS = ("--api-versions", "keda.sh/v1alpha1")
@@ -781,13 +755,21 @@ SHAPE_ARMS = {
         "`autoscaling` must be a map",
         '{{- if not (kindIs "map" .Values.autoscaling) }}',
     ),
+    "keda-absent": (
+        "`autoscaling.keda` is absent from the values",
+        '{{- if not (hasKey .Values.autoscaling "keda") }}',
+    ),
+    "keda-not-a-map": (
+        "`autoscaling.keda` must be a map",
+        '{{- if not (kindIs "map" .Values.autoscaling.keda) }}',
+    ),
     "enabled-absent": (
-        "`autoscaling.enabled` is absent.",
-        '{{- if not (hasKey .Values.autoscaling "enabled") }}',
+        "`autoscaling.keda.enabled` is absent.",
+        '{{- if not (hasKey .Values.autoscaling.keda "enabled") }}',
     ),
     "enabled-not-a-bool": (
-        "`autoscaling.enabled` must be true or false",
-        '{{- if not (kindIs "bool" .Values.autoscaling.enabled) }}',
+        "`autoscaling.keda.enabled` must be true or false",
+        '{{- if not (kindIs "bool" .Values.autoscaling.keda.enabled) }}',
     ),
 }
 
@@ -795,21 +777,24 @@ SHAPE_ARMS = {
 # assertion of the form `raise_text not in message` stays discriminating.
 RAISE_MARKERS = ("error calling", "nil pointer", "can't evaluate field")
 
-# EVERY SHAPE A VALUES FILE CAN WRITE AT `autoscaling` / `autoscaling.enabled`,
+# EVERY SHAPE A VALUES FILE CAN WRITE AT `autoscaling` / `autoscaling.keda.enabled`,
 # with the outcome each one MUST have. `("render", n)` means exit 0 with n
 # ScaledObjects. `("refuse", arm, kind)` means exit 1 with THAT arm's phrase, and —
 # where the arm is a kind test — the helm KIND NAME the message must print.
 SHAPES = (
-    ("bool-false", "autoscaling:\n  enabled: false\n", ("render", 0)),
-    ("bool-true", "autoscaling:\n  enabled: true\n", ("render", 1)),
-    ("string-false", 'autoscaling:\n  enabled: "false"\n', ("refuse", "enabled-not-a-bool", "string")),
-    ("string-no", 'autoscaling:\n  enabled: "no"\n', ("refuse", "enabled-not-a-bool", "string")),
-    ("number-zero", "autoscaling:\n  enabled: 0\n", ("refuse", "enabled-not-a-bool", "float64")),
-    ("empty-map", "autoscaling:\n  enabled: {}\n", ("refuse", "enabled-not-a-bool", "map")),
+    ("bool-false", "autoscaling:\n  keda:\n    enabled: false\n", ("render", 0)),
+    ("bool-true", "autoscaling:\n  keda:\n    enabled: true\n", ("render", 1)),
+    ("string-false", 'autoscaling:\n  keda:\n    enabled: "false"\n', ("refuse", "enabled-not-a-bool", "string")),
+    ("string-no", 'autoscaling:\n  keda:\n    enabled: "no"\n', ("refuse", "enabled-not-a-bool", "string")),
+    ("number-zero", "autoscaling:\n  keda:\n    enabled: 0\n", ("refuse", "enabled-not-a-bool", "float64")),
+    ("empty-map", "autoscaling:\n  keda:\n    enabled: {}\n", ("refuse", "enabled-not-a-bool", "map")),
     # THE DELETED KEY: helm deletes a null-valued key that a chart in the tree
     # declares and restores no default, so this reaches the template as `enabled`
     # ABSENT, not as `enabled: null`.
-    ("enabled-null", "autoscaling:\n  enabled:\n", ("refuse", "enabled-absent", None)),
+    ("enabled-null", "autoscaling:\n  keda:\n    enabled:\n", ("refuse", "enabled-absent", None)),
+    # THE MIDDLE LEVEL (QU6): `autoscaling.keda` is read as a block too.
+    ("keda-string", 'autoscaling:\n  keda: "x"\n', ("refuse", "keda-not-a-map", "string")),
+    ("keda-null", "autoscaling:\n  keda:\n", ("refuse", "keda-absent", None)),
     # THE SHAPE THAT CRASHES WITHOUT THE `autoscaling` ARM (measured: `can't
     # evaluate field enabled in type interface {}` from `scaledobject.yaml`, before
     # this guard existed).
@@ -820,12 +805,29 @@ SHAPES = (
 
 # THE COUNTS, LITERALS, for the reason every expected count in this estate is one: a
 # number derived from the thing under test agrees with whatever that happens to be.
-EXPECTED_SHAPES = 9
-EXPECTED_SHAPES_REFUSED = 7
+EXPECTED_SHAPES = 11
+EXPECTED_SHAPES_REFUSED = 9
 EXPECTED_SHAPES_RENDERED = 2
 # The ScaledObject counts of the two shapes that render, in order. Both, because a
 # template that rendered nothing under any shape would satisfy the zero alone.
 EXPECTED_RENDERED_INSTANCES = (0, 1)
+
+
+def schemaless(chart: Path, destination: Path) -> Path:
+    """A copy of `chart` with no `values.schema.json`: THE RENDER CHECK'S OWN LAYER.
+
+    The schema types `autoscaling.keda.enabled` boolean and requires every level
+    (plan QU6), so with it in place helm refuses most shapes before any template
+    runs. The render check is what a render meets with no schema in force
+    (`--skip-schema-validation`, or a parent that skips it), and the table below is
+    about that layer, so it renders without the schema. The schema's own refusals
+    are pinned in `test_values_schema.py`.
+    """
+    copy = destination / "schemaless-chart"
+    if not copy.exists():
+        shutil.copytree(chart, copy)
+        (copy / "values.schema.json").unlink()
+    return copy
 
 
 def shape_overlay(body: str, destination: Path) -> Path:
@@ -854,7 +856,7 @@ def render_the_shape(chart: Path, body: str, destination: Path):
     instead — the refusal for the renderer's reason, not for the shape's.
     """
     overlay = shape_overlay(body, destination)
-    return render(chart, "--values", str(overlay), *KEDA_API_VERSIONS)
+    return render(schemaless(chart, destination), "--values", str(overlay), *KEDA_API_VERSIONS)
 
 
 def examine_the_shapes(chart: Path, destination: Path) -> tuple[list[str], int, int, list[int]]:
@@ -935,27 +937,27 @@ def strip_arm(text: str, opening: str) -> str:
 def test_the_shape_harness_measures_what_it_claims_to(tmp_path):
     """THE TRIPWIRE, and it runs before the table is believed.
 
-    A shape overlay that landed under the wrong parent leaves `autoscaling.enabled`
+    A shape overlay that landed under the wrong parent leaves `autoscaling.keda.enabled`
     at the chart's own `false`, and then every row reads as "not refused" or
     "rendered nothing" and the table measures the chart's defaults nine times. So: a
     shape that MUST render an instance is rendered and the instance is counted, which
     is impossible unless the overlay reached the key; and a shape that MUST be
     refused is refused.
     """
-    reaching = render_the_shape(CHART, "autoscaling:\n  enabled: true\n", tmp_path / "reaching")
+    reaching = render_the_shape(CHART, "autoscaling:\n  keda:\n    enabled: true\n", tmp_path / "reaching")
     assert reaching.returncode == 0, reaching.stderr
     assert reaching.stdout.count("kind: ScaledObject") == 1, (
-        "an overlay setting `autoscaling.enabled: true` rendered no ScaledObject, so "
+        "an overlay setting `autoscaling.keda.enabled: true` rendered no ScaledObject, so "
         "it did not reach the key and no row of the table below measures anything"
     )
 
-    refusing = render_the_shape(CHART, 'autoscaling:\n  enabled: "false"\n', tmp_path / "refusing")
+    refusing = render_the_shape(CHART, 'autoscaling:\n  keda:\n    enabled: "false"\n', tmp_path / "refusing")
     assert refusing.returncode != 0, refusing.stdout
     assert SHAPE_ARMS["enabled-not-a-bool"][0] in refusing.stderr, refusing.stderr
 
 
 def test_every_writable_shape_of_the_toggle_is_a_bool_or_refused(tmp_path):
-    """LEDGER 1135. Nine shapes examined: seven refused, two rendered (0 and 1 ScaledObject).
+    """LEDGER 1135. Eleven shapes examined: nine refused, two rendered (0 and 1 ScaledObject).
 
     THE COUNTS ARE ASSERTED, so a row deleted from SHAPES reddens this gate rather
     than letting it quietly examine one fewer. The two that render are BOTH asserted,
@@ -1024,7 +1026,7 @@ def test_stripping_the_kind_test_puts_the_two_wrong_on_shapes_back(tmp_path):
 
     The arm-by-arm case above asserts that each arm's shapes stop being refused. This
     one asserts WHAT THAT COSTS for the arm that guards the fail-open, in the only
-    terms that matter: with `kindIs "bool"` gone, `autoscaling.enabled: "false"`
+    terms that matter: with `kindIs "bool"` gone, `autoscaling.keda.enabled: "false"`
     renders a ScaledObject. A red case that asserted only "the suite went red" would
     be satisfied by a template that broke in any way at all.
     """
@@ -1071,7 +1073,7 @@ def test_the_shape_refusal_does_not_quote_a_raise():
 
 
 def test_scaledobject_carries_its_own_shape_guard(tmp_path):
-    """ADR-0850: the FIRST READER of `autoscaling.enabled` carries its own guard.
+    """ADR-0850: the FIRST READER of `autoscaling.keda.enabled` carries its own guard.
 
     helm renders `templates/scaledobject.yaml` before `templates/render-checks.yaml`
     — measured directly: before this change, `autoscaling: x` raised from
@@ -1082,7 +1084,7 @@ def test_scaledobject_carries_its_own_shape_guard(tmp_path):
     """
     text = (CHART / "templates" / "scaledobject.yaml").read_text()
     assert 'kindIs "map" .Values.autoscaling' in text, (
-        "scaledobject.yaml reads `.Values.autoscaling.enabled` without first "
+        "scaledobject.yaml reads `.Values.autoscaling.keda.enabled` without first "
         "proving `autoscaling` is a map, so a non-map `autoscaling` raises here "
         "before render-checks.yaml's named refusal ever runs"
     )

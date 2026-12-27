@@ -69,7 +69,7 @@ const SERVICE: &str = "write";
 // verifying mode reads it. `tests/assembly.rs` asserts all three through
 // `watch_set` below.
 
-/// The CA bundle `write-db`'s certificate is verified against, AND the client
+/// The CA bundle `queue`'s certificate is verified against, AND the client
 /// certificate this service presents to it.
 ///
 /// **BOTH HALVES, and the second one is the load-bearing member.** The client

@@ -2,9 +2,9 @@
 # packages at the tag in PROTO_VERSION; CI runs the same export and fails on any
 # difference.
 #
-# THE WRITE VENDORS ONLY yadgar/common/v1, and generates nothing from it: it
-# has no build.rs. The file is here for two reasons. It is the line a module
-# extends with its own package (then copy build.rs from yadgarhq/task or
-# task-db). And the shared CI installs protoc only when PROTO_VERSION exists,
-# while yadgar-telemetry's build script needs protoc.
+# write calls queueapi.v1 QueueService (claim, settle) and
+# queueapi.v1 WriteSinkService (apply), whose messages import queue.v1 and
+# common.v1. build.rs generates all three (QU6).
 yadgar/common/v1
+yadgar/queue/v1
+yadgar/queueapi/v1

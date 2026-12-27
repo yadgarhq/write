@@ -1,7 +1,7 @@
 {{/*
 EVERY RENDER CHECK THIS CHART DECLARES, IN ONE FILE, AND THE FILE RENDERS NOTHING.
 
-ONE CHECK PER OPERATOR, NOT ONE PER KIND. `autoscaling.enabled` renders one kind
+ONE CHECK PER OPERATOR, NOT ONE PER KIND. `autoscaling.keda.enabled` renders one kind
 today, so the two counts happen to be equal here — they are not the same rule, and
 the number this chart asserts is the number of CHECKS.
 `scripts/tests/test_render_checks.py` counts the checks DECLARED here and asserts
@@ -18,25 +18,23 @@ nothing else, so there is no sibling specification a check could name by mistake
 unlike the Gateway API, which several implementations register. The string is a
 LITERAL here because `scripts/tests/test_render_checks.py` reads these arguments off
 the template to count and exercise the checks; it is RECORDED a second time in
-`values.yaml` under `autoscaling.kedaOperator.apiVersion`, beside the toggle, and the
+`values.yaml` under `autoscaling.keda.apiVersion`, beside the toggle, and the
 gate that keeps the two one is
 `test_autoscaling.py::test_the_render_check_names_the_group_the_values_file_records`.
 
 THIS CHART DECLARES NO GATEWAY API CHECK, and that absence is a decision rather than
-an omission. A render check may only ever sit behind a default-false toggle, and
-`gateway.enabled` is the one toggle in this estate that is true by default — a check
-behind it would refuse every offline render in the estate. The rule is about the
-toggle's DEFAULT, not about the API group.
+an omission: this chart renders no Gateway API object.
 
-THE TOGGLE IS OPT-IN, which is what makes this check legal at all: `Has` is false for
-every CRD-backed group with no cluster, so a check reachable at the defaults would
-refuse every offline render.
+THE TOGGLE IS ON BY DEFAULT HERE (QU6, ADR-1702 QQ7), so this check is reachable at the
+defaults. `chart/ci/api-versions.txt` declares `keda.sh/v1alpha1` for every shared gate
+that renders this chart offline (ADR-0806); a bare render without it refuses, naming the
+flag.
 */}}
 {{/*
-THE SHAPE OF `autoscaling` AND `autoscaling.enabled`, REFUSED BEFORE THIS CHECK READS
+THE SHAPE OF `autoscaling` AND `autoscaling.keda.enabled`, REFUSED BEFORE THIS CHECK READS
 THEM (ledger 1135).
 
-`{{- if .Values.autoscaling.enabled }}` BELOW, AND `templates/scaledobject.yaml`'s
+`{{- if .Values.autoscaling.keda.enabled }}` BELOW, AND `templates/scaledobject.yaml`'s
 own gate, are BARE TRUTHINESS TESTS, which are FAIL-OPEN on a string. Measured on
 helm 3.20.2 and 4.3.0, identically:
 
@@ -44,7 +42,7 @@ helm 3.20.2 and 4.3.0, identically:
   true                     renders one
   "false", "no", "true", 1 render one
 
-So `autoscaling.enabled: "false"` — which reads as OFF to any human, and is what a
+So `autoscaling.keda.enabled: "false"` — which reads as OFF to any human, and is what a
 `--set-string`, a templated overlay or a quoted values file produces — CREATES A
 SCALEDOBJECT. ADR-0797 is the governing rule for this arm: a values key a helm
 condition reads, and that this chart DECLARES, is validated with `kindIs "bool"` ON
@@ -72,7 +70,7 @@ block.
 */}}
 {{- if not (hasKey .Values "autoscaling") }}
 {{- fail (join "" (list
-      "write: `autoscaling` is absent from the values, so `autoscaling.enabled` cannot be read. "
+      "write: `autoscaling` is absent from the values, so `autoscaling.keda.enabled` cannot be read. "
       "Helm deletes a null-valued key that a chart in the tree declares, and restores no "
       "default, so a values file writing `autoscaling:` with no value leaves this chart with "
       "nothing under it. Write the keys you mean, or omit `autoscaling` entirely and this "
@@ -80,64 +78,76 @@ block.
 {{- end }}
 {{- if not (kindIs "map" .Values.autoscaling) }}
 {{- fail (printf (join "" (list
-      "write: `autoscaling` must be a map and is %s (%s). `autoscaling.enabled` is read from "
+      "write: `autoscaling` must be a map and is %s (%s). `autoscaling.keda.enabled` is read from "
       "inside it, and a non-map here crashes the template with a raw Go error naming no key "
-      "at all. Write `autoscaling:` as a block, with `enabled: true` or `enabled: false` "
-      "inside it."))
+      "at all. Write `autoscaling:` as a block, with `keda: {enabled: true}` or "
+      "`keda: {enabled: false}` inside it."))
       (kindOf .Values.autoscaling) (toJson .Values.autoscaling)) }}
 {{- end }}
-{{- if not (hasKey .Values.autoscaling "enabled") }}
+{{- if not (hasKey .Values.autoscaling "keda") }}
 {{- fail (join "" (list
-      "write: `autoscaling.enabled` is absent. This chart's `values.yaml` declares it false, so "
-      "it is missing only when a values file wrote `enabled:` with NO VALUE — helm deletes a "
-      "null-valued key a chart declares and restores no default. Write `autoscaling.enabled: "
-      "false` to leave autoscaling off, or `true` to turn it on.")) }}
+      "write: `autoscaling.keda` is absent from the values, so `autoscaling.keda.enabled` cannot be "
+      "read. Helm deletes a null-valued key a chart declares and restores no default. Write "
+      "`autoscaling.keda.enabled: true` or `false`.")) }}
 {{- end }}
-{{- if not (kindIs "bool" .Values.autoscaling.enabled) }}
+{{- if not (kindIs "map" .Values.autoscaling.keda) }}
 {{- fail (printf (join "" (list
-      "write: `autoscaling.enabled` must be true or false and is %s (%s). A string, number, map "
+      "write: `autoscaling.keda` must be a map and is %s (%s). `enabled` and `apiVersion` are "
+      "read from inside it. Write `keda:` as a block, with `enabled: true` or `enabled: false`."))
+      (kindOf .Values.autoscaling.keda) (toJson .Values.autoscaling.keda)) }}
+{{- end }}
+{{- if not (hasKey .Values.autoscaling.keda "enabled") }}
+{{- fail (join "" (list
+      "write: `autoscaling.keda.enabled` is absent. This chart's `values.yaml` declares it true, so "
+      "it is missing only when a values file wrote `enabled:` with NO VALUE — helm deletes a "
+      "null-valued key a chart declares and restores no default. Write `autoscaling.keda.enabled: "
+      "true` to scale on the backlog, or `false` for the fixed-size HPA.")) }}
+{{- end }}
+{{- if not (kindIs "bool" .Values.autoscaling.keda.enabled) }}
+{{- fail (printf (join "" (list
+      "write: `autoscaling.keda.enabled` must be true or false and is %s (%s). A string, number, map "
       "or list here is not a toggle: the template gates on bare truthiness, so \"false\", "
       "\"no\", \"true\" and 1 all CREATE a ScaledObject while {}, 0 and [] do not, and nothing "
       "tells you which one you wrote. Write the bare word `true` or `false`."))
-      (kindOf .Values.autoscaling.enabled) (toJson .Values.autoscaling.enabled)) }}
+      (kindOf .Values.autoscaling.keda.enabled) (toJson .Values.autoscaling.keda.enabled)) }}
 {{- end }}
-{{- if .Values.autoscaling.enabled }}
+{{- if .Values.autoscaling.keda.enabled }}
 {{- include "write.require-api" (dict
       "context" $
       "apiVersion" "keda.sh/v1alpha1"
       "operator" "KEDA"
-      "toggle" "autoscaling.enabled") }}
+      "toggle" "autoscaling.keda.enabled") }}
 {{- end }}
 
 {{/*
-THE SHAPE OF `tls.enabled` AND `writeDb.tls.enabled`, REFUSED BEFORE
+THE SHAPE OF `tls.enabled` AND `queue.tls.enabled`, REFUSED BEFORE
 `templates/deployment.yaml` CAN RENDER THEM (ADR-0845, C-SVb).
 
 `templates/deployment.yaml` now renders `LISTEN_TLS_ENABLED` and
-`WRITE_DB_TLS_ENABLED` UNCONDITIONALLY — ADR-0845 deleted the binary's
+`QUEUE_TLS_ENABLED` UNCONDITIONALLY — ADR-0845 deleted the binary's
 compiled-in default for both, so the chart can no longer skip either
 variable when TLS is "off"; it must always say which one it means, as
-`ternary "1" "0" .Values.tls.enabled` (and the same for `writeDb.tls.enabled`).
+`ternary "1" "0" .Values.tls.enabled` (and the same for `queue.tls.enabled`).
 A BARE `.Values.tls.enabled` read is FAIL-OPEN on a string exactly as
-`autoscaling.enabled` above: `tls.enabled: "false"` reads as off to any
+`autoscaling.keda.enabled` above: `tls.enabled: "false"` reads as off to any
 human, and under Go template truthiness a non-empty string is truthy, so
 `ternary` would hand the pod LISTEN_TLS_ENABLED="1" for a value every reader
 believes turned TLS off. This is the same two-part guard every other toggle
 here carries: `hasKey` before `kindIs`, because `kindOf` answers `invalid`
 for a deleted key and for an absent one alike and cannot tell them apart.
 
-`tls` AND `writeDb.tls` ARE GUARDED FIRST, the same `hasKey` then `kindIs "map"`
+`tls` AND `queue.tls` ARE GUARDED FIRST, the same `hasKey` then `kindIs "map"`
 idiom as `autoscaling`: `certSecret`, `certSecretKey`, `keySecretKey` and the
 `clientAuth`, `clientCaSecret` and `clientCaSecretKey` (B-U5) all live
 under `tls`; `caSecret`, `caSecretKey`, `domain`, `clientCertSecret`,
-`clientCertSecretKey` and `clientKeySecretKey` all live under `writeDb.tls`.
+`clientCertSecretKey` and `clientKeySecretKey` all live under `queue.tls`.
 
 `templates/deployment.yaml` CARRIES ITS OWN `kindIs "map"` GUARD on the same
 reads, the same defence `templates/scaledobject.yaml` carries for
-`autoscaling.enabled` — the refusal below is reached only once that guard has
+`autoscaling.keda.enabled` — the refusal below is reached only once that guard has
 already kept the read safe, whichever of the two templates helm reaches first.
 
-UNLIKE `autoscaling.enabled`, THIS GUARD HAS NO TRAILING
+UNLIKE `autoscaling.keda.enabled`, THIS GUARD HAS NO TRAILING
 `include "write.require-api"`: TLS needs no CRD-backed operator at render
 time, only a Secret, so there is no API-availability check to chain after the
 shape is proved sound.
@@ -174,54 +184,54 @@ shape is proved sound.
       "or serves the wrong transport. Write the bare word `true` or `false`."))
       (kindOf .Values.tls.enabled) (toJson .Values.tls.enabled)) }}
 {{- end }}
-{{- if not (hasKey .Values "writeDb") }}
+{{- if not (hasKey .Values "queue") }}
 {{- fail (join "" (list
-      "write: `writeDb` is absent from the values, so `writeDb.tls.enabled` cannot "
+      "write: `queue` is absent from the values, so `queue.tls.enabled` cannot "
       "be read. Helm deletes a null-valued key that a chart in the tree "
-      "declares, and restores no default, so a values file writing `writeDb:` "
+      "declares, and restores no default, so a values file writing `queue:` "
       "with no value leaves this chart with nothing under it. Write the keys "
-      "you mean: `writeDb.tls.enabled` has no default (ADR-0845) and must be "
+      "you mean: `queue.tls.enabled` has no default (ADR-0845) and must be "
       "`true` or `false`.")) }}
 {{- end }}
-{{- if not (kindIs "map" .Values.writeDb) }}
+{{- if not (kindIs "map" .Values.queue) }}
 {{- fail (printf (join "" (list
-      "write: `writeDb` must be a map and is %s (%s). `host`, `port` and `tls` "
+      "write: `queue` must be a map and is %s (%s). `host`, `port` and `tls` "
       "all live under it, so a string, number or list here cannot be read. "
       "Write the block this chart's `values.yaml` declares."))
-      (kindOf .Values.writeDb) (toJson .Values.writeDb)) }}
+      (kindOf .Values.queue) (toJson .Values.queue)) }}
 {{- end }}
-{{- if not (hasKey .Values.writeDb "tls") }}
+{{- if not (hasKey .Values.queue "tls") }}
 {{- fail (join "" (list
-      "write: `writeDb.tls` is absent from the values, so `writeDb.tls.enabled` "
+      "write: `queue.tls` is absent from the values, so `queue.tls.enabled` "
       "cannot be read. Helm deletes a null-valued key that a chart in the tree "
-      "declares, and restores no default, so a values file writing `writeDb: "
+      "declares, and restores no default, so a values file writing `queue: "
       "{tls:}` with no value leaves this chart with nothing under it. Write "
-      "the keys you mean: `writeDb.tls.enabled` has no default (ADR-0845) and "
+      "the keys you mean: `queue.tls.enabled` has no default (ADR-0845) and "
       "must be `true` or `false`.")) }}
 {{- end }}
-{{- if not (kindIs "map" .Values.writeDb.tls) }}
+{{- if not (kindIs "map" .Values.queue.tls) }}
 {{- fail (printf (join "" (list
-      "write: `writeDb.tls` must be a map and is %s (%s). `enabled`, `caSecret`, "
+      "write: `queue.tls` must be a map and is %s (%s). `enabled`, `caSecret`, "
       "`caSecretKey` and `domain` all live under it, so a string, number or "
       "list here cannot be read. Write the block this chart's `values.yaml` "
       "declares."))
-      (kindOf .Values.writeDb.tls) (toJson .Values.writeDb.tls)) }}
+      (kindOf .Values.queue.tls) (toJson .Values.queue.tls)) }}
 {{- end }}
-{{- if not (hasKey .Values.writeDb.tls "enabled") }}
+{{- if not (hasKey .Values.queue.tls "enabled") }}
 {{- fail (join "" (list
-      "write: `writeDb.tls.enabled` is absent. ADR-0845 gives this knob no "
+      "write: `queue.tls.enabled` is absent. ADR-0845 gives this knob no "
       "compiled-in default: an absent or nulled value is a choice this chart "
-      "cannot make for an adopter. Write `writeDb.tls.enabled: true` to dial "
-      "write-db over TLS, or `false` to leave it in cleartext.")) }}
+      "cannot make for an adopter. Write `queue.tls.enabled: true` to dial "
+      "queue over TLS, or `false` to leave it in cleartext.")) }}
 {{- end }}
-{{- if not (kindIs "bool" .Values.writeDb.tls.enabled) }}
+{{- if not (kindIs "bool" .Values.queue.tls.enabled) }}
 {{- fail (printf (join "" (list
-      "write: `writeDb.tls.enabled` must be true or false and is %s (%s). A "
+      "write: `queue.tls.enabled` must be true or false and is %s (%s). A "
       "string, number, map or list here is not a toggle: the chart renders "
-      "WRITE_DB_TLS_ENABLED from it unconditionally, so a quoted or typed value "
+      "QUEUE_TLS_ENABLED from it unconditionally, so a quoted or typed value "
       "would be misread rather than refused until the pod either fails to boot "
       "or dials the wrong transport. Write the bare word `true` or `false`."))
-      (kindOf .Values.writeDb.tls.enabled) (toJson .Values.writeDb.tls.enabled)) }}
+      (kindOf .Values.queue.tls.enabled) (toJson .Values.queue.tls.enabled)) }}
 {{- end }}
 
 {{/*
@@ -371,16 +381,20 @@ value that does not fit (a 20-digit string becomes 0, 1e20 becomes
 -9223372036854775808) and parses a string base 0 (`0123` is 83, `08` is 0), so the cast
 is never the check. Measured on helm 4.3.0. This block is the check, and it runs BEFORE
 the cast: a string is at most 18 digits with no leading zero, and a number is whole and
-below 1e18. A string of digits stays valid (`--set-string replicaCount=2`
+below 1e18. A string of digits stays valid (`--set-string drain.batch=2`
 is accepted by design, ADR-0847), and so does any non-negative whole number in range.
 
 Three bounds ride on the same loop. A port is refused below 1 (port 0 listens on
 nothing) and above 65535, the largest TCP port. A replica count is refused above
-2147483647, the int32 field Kubernetes stores it in. ZERO IS NOT REFUSED FOR `replicaCount`: `replicaCount` 0 stays legal while autoscaling is off (scale to zero, ruled 2026-11-03). `autoscaling.minReplicas` below 2 is refused while autoscaling is on (D55, yaadgaar 482), by the block at the end of this file.
+2147483647, the int32 field Kubernetes stores it in. `autoscaling.minReplicas` is
+refused below 1 in both modes (an HPA's `minReplicas` is at least 1; no scale to
+zero, plan "Behaviour (`write`)"), and below 2 while KEDA is on (D55, yaadgaar 482),
+by the block at the end of this file.
 
-ONLY A KNOB THE RENDER READS IS CHECKED. `replicaCount` feeds `replicas:` only while `autoscaling.enabled` is false, and `autoscaling.minReplicas`
-and `maxReplicas` feed the ScaledObject only while it is true,
-so a bad value in the arm that is off changes nothing and is not refused.
+ONLY A KNOB THE RENDER READS IS CHECKED. `autoscaling.minReplicas` feeds the
+Deployment and the HPA with KEDA off and the ScaledObject with KEDA on, so it is
+always checked; `autoscaling.maxReplicas` feeds the ScaledObject only, so it is
+checked only while `autoscaling.keda.enabled` is true.
 `terminationGracePeriodSeconds` and `preStopSleepSeconds` sit behind `with`, which skips
 nil and the NUMBER 0, and so are checked only when present. `with` PASSES THE STRING "0":
 every non-empty string is true to a Go template, so `--set-string terminationGracePeriodSeconds=0`
@@ -396,15 +410,15 @@ forces that bound, and lifting it is a separate decision.
 `topologySpread.maxSkew` is checked, bounded the same way and refused below 1 because the API requires it greater than zero, only while `topologySpread.enabled` is true, because only
 then is it rendered. The other knobs are rendered unconditionally, so a missing key reads as
 nil here and is refused too.
-`autoscaling.enabled` is a confirmed bool by the blocks above.
+`autoscaling.keda.enabled` is a confirmed bool by the blocks above.
 */}}
 {{- $checks := list
-      (dict "key" "writeDb.port" "value" .Values.writeDb.port "min" 1 "max" 65535) }}
-{{- if .Values.autoscaling.enabled }}
-{{- $checks = append $checks (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "max" 2147483647) }}
+      (dict "key" "queue.port" "value" .Values.queue.port "min" 1 "max" 65535)
+      (dict "key" "sinks.memory.port" "value" .Values.sinks.memory.port "min" 1 "max" 65535)
+      (dict "key" "sinks.wiki.port" "value" .Values.sinks.wiki.port "min" 1 "max" 65535)
+      (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "min" 1 "max" 2147483647) }}
+{{- if .Values.autoscaling.keda.enabled }}
 {{- $checks = append $checks (dict "key" "autoscaling.maxReplicas" "value" .Values.autoscaling.maxReplicas "max" 2147483647) }}
-{{- else }}
-{{- $checks = append $checks (dict "key" "replicaCount" "value" .Values.replicaCount "max" 2147483647) }}
 {{- end }}
 {{- if and (hasKey .Values "terminationGracePeriodSeconds") (not (kindIs "invalid" .Values.terminationGracePeriodSeconds)) }}
 {{- $checks = append $checks (dict "key" "terminationGracePeriodSeconds" "value" .Values.terminationGracePeriodSeconds "max" 999999 "refuseZeroString" true) }}
@@ -439,26 +453,26 @@ nil here and is refused too.
 {{- /*
 AUTOSCALING FLOOR, D55 (yaadgaar 482, ruled 2026-11-03). `autoscaling.minReplicas` feeds KEDA's
 `minReplicaCount`, and D55 makes at least two pods a correctness property, not a tuning choice.
-Refused below 2 while `autoscaling.enabled` is true. Placed after the whole-number check above, so
-`int64` reads a confirmed whole number; `autoscaling.enabled` is a confirmed bool by the shape blocks.
-While autoscaling is off the knob is not read, and `replicaCount: 0` stays legal (scale to zero).
+Refused below 2 while `autoscaling.keda.enabled` is true. Placed after the whole-number check above, so
+`int64` reads a confirmed whole number; `autoscaling.keda.enabled` is a confirmed bool by the shape blocks.
+With KEDA off the fixed-size HPA holds `minReplicas`, which the loop above floors at 1.
 `autoscaling.maxReplicas` is refused below `autoscaling.minReplicas` under the same toggle (yaadgaar 645):
 KEDA takes a `maxReplicaCount` below its `minReplicaCount` without a word. Equal is legal (a fixed size).
 */}}
-{{- if .Values.autoscaling.enabled }}
+{{- if .Values.autoscaling.keda.enabled }}
 {{- if lt (int64 .Values.autoscaling.minReplicas) 2 }}
 {{- fail (printf (join "" (list
-      "write: `autoscaling.minReplicas` must be at least 2 while `autoscaling.enabled` is true, and is %s. "
+      "write: `autoscaling.minReplicas` must be at least 2 while `autoscaling.keda.enabled` is true, and is %s. "
       "It renders as the ScaledObject's `minReplicaCount`, and below 2 the service can run on one pod or "
-      "none, which D55 forbids. Write 2 or more, or set `autoscaling.enabled: false`."))
+      "none, which D55 forbids. Write 2 or more, or set `autoscaling.keda.enabled: false`."))
       (toJson .Values.autoscaling.minReplicas)) }}
 {{- end }}
 {{- if lt (int64 .Values.autoscaling.maxReplicas) (int64 .Values.autoscaling.minReplicas) }}
 {{- fail (printf (join "" (list
-      "write: `autoscaling.maxReplicas` must be at least `autoscaling.minReplicas` while `autoscaling.enabled` "
+      "write: `autoscaling.maxReplicas` must be at least `autoscaling.minReplicas` while `autoscaling.keda.enabled` "
       "is true, and is %s against %s. They render as the ScaledObject's `maxReplicaCount` and "
       "`minReplicaCount`, and a ceiling below the floor is a ScaledObject KEDA cannot scale. Raise "
-      "`autoscaling.maxReplicas`, or set `autoscaling.enabled: false`."))
+      "`autoscaling.maxReplicas`, or set `autoscaling.keda.enabled: false`."))
       (toJson .Values.autoscaling.maxReplicas) (toJson .Values.autoscaling.minReplicas)) }}
 {{- end }}
 {{- end }}

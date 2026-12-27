@@ -10,10 +10,11 @@ dropped rather than reimagined.
 WHAT IT CARRIES THAT `test_render_checks.py` CANNOT. Two things, and both are about
 this chart rather than about the construction:
 
-  - THE DEFAULT RENDER'S OBJECT COUNT, against a literal. The render-check harness
-    asserts only that the defaults render no object of a CHECKED group — the half
-    that belongs to the check. The other half, that the default render is otherwise
-    UNCHANGED by this whole change, is a count, and it lives here.
+  - THE OBJECTS EACH MODE RENDERS, against literals (QU6). With
+    `autoscaling.keda.enabled` true (the default) the chart renders one KEDA
+    ScaledObject on the backlog gauge and no HPA (ADR-1702 QQ7); with it false, no
+    ScaledObject and one fixed-size `autoscaling/v2` HPA (ADR-0483). Both modes keep
+    the PodDisruptionBudget.
   - THE ONE SOURCE FOR THE GROUP-AND-VERSION STRING. The string is a literal in
     `templates/render-checks.yaml`, because the harness reads the invocation's
     arguments off the template, and it is recorded a second time in `values.yaml`
@@ -27,6 +28,7 @@ Run: python3 -m pytest scripts/tests/ -q
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
@@ -36,7 +38,6 @@ from test_render_checks import (
     CHART_NAME,
     EXPECTED_CHECKS,
     REPO,
-    TOGGLE_ON,
     declared_checks,
     objects,
     render,
@@ -44,29 +45,35 @@ from test_render_checks import (
 
 # ── THE NUMBERS, WRITTEN DOWN ────────────────────────────────────────────────
 
-# What this chart renders at its OWN defaults, and asserted UNCHANGED by the render
-# check — `templates/render-checks.yaml` renders no object of its own, which is what
-# this count is the evidence for.
-EXPECTED_DEFAULT_OBJECTS = 4
+# What this chart renders at its OWN defaults: KEDA on (plan QU6, values `true`).
 EXPECTED_DEFAULT_KINDS = {
     "Deployment": 1,
+    "PodDisruptionBudget": 1,
+    "ScaledObject": 1,
+    "Service": 1,
+    "ServiceAccount": 1,
+}
+
+# With `autoscaling.keda.enabled` false: the ScaledObject gives way to the HPA.
+EXPECTED_KEDA_OFF_KINDS = {
+    "Deployment": 1,
+    "HorizontalPodAutoscaler": 1,
     "PodDisruptionBudget": 1,
     "Service": 1,
     "ServiceAccount": 1,
 }
 
-# The same set plus the ScaledObject, once `autoscaling.enabled` is true.
-EXPECTED_OBJECTS_WITH_THE_SCALED_OBJECT = EXPECTED_DEFAULT_OBJECTS + 1
-
 KEDA_API_VERSION = "keda.sh/v1alpha1"
 KEDA_KIND = "ScaledObject"
+BACKLOG_GAUGE = "yadgar_queue_oldest_ready_age_seconds"
 
 # The group-and-version string the render check names, recorded in `values.yaml`
 # beside the toggle so an operator upgrade that moved the version turns the check red
 # rather than silently weakening it.
-RECORDED_GROUP_PATH = ("autoscaling", "kedaOperator", "apiVersion")
+RECORDED_GROUP_PATH = ("autoscaling", "keda", "apiVersion")
 
-API_VERSIONS_FOR_THE_SCALED_OBJECT = ("--api-versions", KEDA_API_VERSION)
+KEDA_FLAGS = ("--api-versions", KEDA_API_VERSION)
+KEDA_OFF = ("--set", "autoscaling.keda.enabled=false")
 
 
 def chart_values(chart: Path = CHART) -> dict:
@@ -74,92 +81,112 @@ def chart_values(chart: Path = CHART) -> dict:
     return yaml.safe_load((chart / "values.yaml").read_text())
 
 
-def render_with_the_scaled_object(chart: Path = CHART):
-    """The render with `autoscaling.enabled` true, which is the only one that has one.
-
-    IT PASSES `--api-versions`, and it has to: the render check behind the same
-    toggle refuses a render that does not name the operator's group, which is the
-    whole point of that check. `test_render_checks.py` is where THAT is exercised.
-    """
-    return render(chart, *TOGGLE_ON, *API_VERSIONS_FOR_THE_SCALED_OBJECT)
+def ci_values(chart: Path = CHART) -> dict:
+    return yaml.safe_load((chart / "ci" / "values.yaml").read_text())
 
 
-def scaled_objects(rendered: list[dict]) -> list[dict]:
-    """Every KEDA ScaledObject in a render. PURE."""
-    return [
-        document
-        for document in rendered
-        if document.get("apiVersion") == KEDA_API_VERSION
-        and document.get("kind") == KEDA_KIND
-    ]
+def rendered(*arguments: str) -> list[dict]:
+    result = render(CHART, *arguments)
+    assert result.returncode == 0, result.stderr
+    return objects(result.stdout)
+
+
+def of_kind(documents: list[dict], kind: str) -> list[dict]:
+    return [document for document in documents if document["kind"] == kind]
+
+
+def kinds(documents: list[dict]) -> dict[str, int]:
+    counted: dict[str, int] = {}
+    for document in documents:
+        counted[document["kind"]] = counted.get(document["kind"], 0) + 1
+    return counted
 
 
 # ── THE GATES ────────────────────────────────────────────────────────────────
 
 
-def test_the_default_render_is_unchanged_and_creates_no_scaled_object():
-    """The toggle defaults FALSE, so an adopter with no KEDA still installs.
+def test_the_default_render_scales_on_the_backlog_with_one_scaled_object():
+    """QU6: one `keda.sh/v1alpha1` ScaledObject targeting the `write` Deployment,
+    its counts from `autoscaling.minReplicas` and `autoscaling.maxReplicas`, one
+    `prometheus` trigger on `autoscaling.prometheusServerAddress` reading the
+    backlog gauge with `autoscaling.targetOldestReadyAgeSeconds` as threshold, and
+    no HorizontalPodAutoscaler (ADR-1702 QQ7)."""
+    documents = rendered(*KEDA_FLAGS)
+    assert kinds(documents) == EXPECTED_DEFAULT_KINDS
+    values = chart_values()["autoscaling"]
 
-    ASSERTED AS AN EQUALITY AGAINST ZERO AND AGAINST A LITERAL OBJECT COUNT, not as a
-    skip. A pass that would also report a pass on one ScaledObject is not a gate, and
-    the count is what catches the other direction — a template added here that renders
-    something at the defaults. `templates/render-checks.yaml` is such a template and
-    renders nothing, and this count is where that is asserted rather than assumed.
-    `test_turning_the_toggle_on_reddens_the_zero_and_the_count` is the red case that
-    makes both numbers falsifiable.
-    """
-    defaults = render(CHART)
-    assert defaults.returncode == 0, defaults.stderr
-    rendered = objects(defaults.stdout)
+    (scaled_object,) = of_kind(documents, KEDA_KIND)
+    (deployment,) = of_kind(documents, "Deployment")
+    assert scaled_object["apiVersion"] == KEDA_API_VERSION
+    assert scaled_object["spec"]["scaleTargetRef"]["name"] == deployment["metadata"]["name"] == CHART_NAME
+    assert scaled_object["spec"]["minReplicaCount"] == values["minReplicas"] == 2
+    assert scaled_object["spec"]["maxReplicaCount"] == values["maxReplicas"] == 4
+    (trigger,) = scaled_object["spec"]["triggers"]
+    assert trigger["type"] == "prometheus"
+    metadata = trigger["metadata"]
+    assert metadata["serverAddress"] == ci_values()["autoscaling"]["prometheusServerAddress"]
+    assert BACKLOG_GAUGE in metadata["query"]
+    assert metadata["threshold"] == str(values["targetOldestReadyAgeSeconds"]) == "30"
+    assert of_kind(documents, "HorizontalPodAutoscaler") == []
+    assert "replicas" not in deployment["spec"], "KEDA owns the count; Argo must not fight it"
 
-    assert scaled_objects(rendered) == [], (
-        "the chart rendered a ScaledObject at its DEFAULTS, so it now requires KEDA's "
-        "CRD on every cluster it installs on"
+
+def test_the_scaled_object_reads_each_knob_rather_than_a_literal():
+    documents = rendered(
+        *KEDA_FLAGS,
+        "--set", "autoscaling.minReplicas=3",
+        "--set", "autoscaling.maxReplicas=7",
+        "--set", "autoscaling.targetOldestReadyAgeSeconds=45",
+        "--set", "autoscaling.prometheusServerAddress=http://prom.example:9090",
     )
-
-    kinds: dict[str, int] = {}
-    for document in rendered:
-        kinds[document["kind"]] = kinds.get(document["kind"], 0) + 1
-    assert kinds == EXPECTED_DEFAULT_KINDS, (
-        f"the default render is {kinds}, expected {EXPECTED_DEFAULT_KINDS} — the "
-        f"objects this chart rendered before the render check existed"
-    )
-    assert len(rendered) == EXPECTED_DEFAULT_OBJECTS, (
-        f"the default render holds {len(rendered)} objects, expected "
-        f"{EXPECTED_DEFAULT_OBJECTS}"
-    )
+    (scaled_object,) = of_kind(documents, KEDA_KIND)
+    assert scaled_object["spec"]["minReplicaCount"] == 3
+    assert scaled_object["spec"]["maxReplicaCount"] == 7
+    (trigger,) = scaled_object["spec"]["triggers"]
+    assert trigger["metadata"]["threshold"] == "45"
+    assert trigger["metadata"]["serverAddress"] == "http://prom.example:9090"
 
 
-def test_turning_the_toggle_on_reddens_the_zero_and_the_count():
-    """THE RED CASE for the two numbers above, constructed rather than described.
+def test_keda_off_renders_one_fixed_size_hpa_and_no_scaled_object():
+    """QU6: with `autoscaling.keda.enabled` false, no ScaledObject and exactly one
+    `autoscaling/v2` HorizontalPodAutoscaler targeting the `write` Deployment, with
+    `minReplicas` = `maxReplicas` = `autoscaling.minReplicas` (ADR-0483); the
+    Deployment states the same count. Rendered with NO `--api-versions`: KEDA off
+    is the bare-cluster mode the portability check asks for (D80)."""
+    documents = rendered(KEDA_OFF[0], KEDA_OFF[1], "--set", "autoscaling.minReplicas=3")
+    assert kinds(documents) == EXPECTED_KEDA_OFF_KINDS
+    (hpa,) = of_kind(documents, "HorizontalPodAutoscaler")
+    (deployment,) = of_kind(documents, "Deployment")
+    assert hpa["apiVersion"] == "autoscaling/v2"
+    assert hpa["spec"]["scaleTargetRef"] == {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": deployment["metadata"]["name"],
+    }
+    assert hpa["spec"]["minReplicas"] == hpa["spec"]["maxReplicas"] == 3
+    assert deployment["spec"]["replicas"] == 3
 
-    Without it both assertions above are satisfied by a chart that renders no
-    ScaledObject under ANY values — including an `autoscaling.enabled` the template
-    forgot to read, which is the defect a default-false toggle is most likely to hide.
-    """
-    with_the_scaled_object = render_with_the_scaled_object()
-    assert with_the_scaled_object.returncode == 0, with_the_scaled_object.stderr
-    rendered = objects(with_the_scaled_object.stdout)
 
-    assert len(scaled_objects(rendered)) == 1, (
-        "turning `autoscaling.enabled` on rendered no ScaledObject, so the zero above "
-        "is a zero the chart reports under every values file and is no evidence"
-    )
-    assert len(rendered) == EXPECTED_OBJECTS_WITH_THE_SCALED_OBJECT, (
-        f"the render with the toggle on holds {len(rendered)} objects, expected "
-        f"{EXPECTED_OBJECTS_WITH_THE_SCALED_OBJECT}"
-    )
+def test_both_modes_render_the_pod_disruption_budget():
+    for arguments in (KEDA_FLAGS, KEDA_OFF):
+        (pdb,) = of_kind(rendered(*arguments), "PodDisruptionBudget")
+        assert pdb["apiVersion"] == "policy/v1"
+        assert pdb["spec"] == {"maxUnavailable": 1, "selector": {"matchLabels": {"app": CHART_NAME}}}
+
+
+def test_the_prometheus_address_has_no_default():
+    """#1025: the deployment states it. With KEDA on and no address, the render
+    refuses naming the key; `chart/ci/values.yaml` is what supplies one offline."""
+    assert "prometheusServerAddress" not in chart_values()["autoscaling"]
+    schema = json.loads((CHART / "values.schema.json").read_text())
+    assert "prometheusServerAddress" in schema["properties"]["autoscaling"]["required"]
+    bare = render(CHART, *KEDA_FLAGS, "--set", "autoscaling.prometheusServerAddress=null")
+    assert bare.returncode != 0
+    assert "prometheusServerAddress" in bare.stderr
 
 
 def test_the_render_check_names_the_group_the_values_file_records():
     """ONE SOURCE FOR THE OPERATOR STRING, asserted across the two files that hold it.
-
-    The group-and-version string is READ OFF the operator and RECORDED IN THE VALUES
-    FILE beside the check that uses it, so an operator upgrade that moved the version
-    turns the check red rather than silently weakening it. The check itself must pass
-    a LITERAL — `test_render_checks.py` reads the invocation's arguments off the
-    template — so the string exists in two places and this is the gate that keeps
-    them one.
 
     COPIED FROM `yadgarhq/iam-db`'s
     `test_mariadb.py::test_the_render_check_names_the_group_the_values_file_records`
@@ -180,34 +207,13 @@ def test_the_render_check_names_the_group_the_values_file_records():
 
 
 def test_the_scaled_object_is_the_group_the_check_guards():
-    """The object rendered and the group checked are the same group.
-
-    A check naming a group no rendered object belongs to refuses installs for a
-    prerequisite this chart does not actually need, and — the direction that matters
-    — the ScaledObject's own group going unchecked is the apply-time `no matches for
-    kind` the check exists to turn into a render-time refusal.
-
-    SCOPED TO THE SCALED OBJECT, NEVER A CENSUS OF EVERY RENDERED GROUP — so this case
-    cannot see a second CRD-backed object added to this chart with no check beside it.
-    The census form is NOT unimplementable, and a docstring claiming it was would be
-    refuted by a green test on `yadgarhq/chart`'s own default branch:
-    `test_parent_chart.py::test_the_defaults_render_exactly_one_crd_bearing_resource`
-    runs a census over the assembled tree against a ONE-ENTRY exemption list. What a
-    default-true toggle forbids is the EMPTY-exemption form, `gateway.enabled` being
-    the one such toggle in this estate. That deployed census runs on the DEFAULT
-    render, where `autoscaling.enabled` is false, so it cannot see this object either —
-    covering the toggled-ON render is step 9's obligation. The rule is about the
-    toggle's DEFAULT, not about the API group.
-    """
-    rendered = objects(render_with_the_scaled_object().stdout)
-    (scaled_object,) = scaled_objects(rendered)
+    """The object rendered and the group checked are the same group, and the group
+    is the one `chart/ci/api-versions.txt` declares for the offline renders."""
+    (scaled_object,) = of_kind(rendered(*KEDA_FLAGS), KEDA_KIND)
     declared = declared_checks(CHART)
-
-    assert scaled_object["apiVersion"] in declared, (
-        f"the ScaledObject is {scaled_object['apiVersion']} and the chart's checks ask "
-        f"for {sorted(declared)} — an object whose group no check guards fails at "
-        f"APPLY naming a kind instead of at render naming an operator"
-    )
+    assert scaled_object["apiVersion"] in declared
+    declaration = (CHART / "ci" / "api-versions.txt").read_text()
+    assert KEDA_API_VERSION in [line.split("#", 1)[0].strip() for line in declaration.splitlines()]
 
 
 def test_the_suite_reads_the_chart_this_repository_ships():

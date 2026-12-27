@@ -17,8 +17,9 @@
 
 use std::net::SocketAddr;
 
-use tonic::transport::{Channel, Server};
+use tonic::transport::Server;
 use yadgar_lifecycle::{drain_within, shutdown, Drain, DRAIN_BUDGET};
+use yadgar_write::drain::Drain as WriteDrain;
 use yadgar_write::rotate::{self, Inputs, Schedule};
 use yadgar_write::serve::{ClientAuth, ServerTls};
 
@@ -43,8 +44,8 @@ pub fn install_logging() {
         .init();
 }
 
-/// EVERYTHING AFTER THE UPSTREAM CHANNEL EXISTS: the metrics exporter, the
-/// listener, and the bounded drain.
+/// EVERYTHING AFTER THE UPSTREAM CHANNELS EXIST: the metrics exporter, the
+/// listener, the write drain, and the bounded shutdown.
 ///
 /// One helper rather than several, because this is one stretch of a sequence
 /// whose ORDER is the behaviour. The exporter is installed before the gauge
@@ -59,7 +60,7 @@ pub fn install_logging() {
 pub async fn serve_until_drained(
     mut server: Server,
     tls: Option<ServerTls>,
-    channel: Channel,
+    drain: WriteDrain,
     watch_inputs: Inputs,
     schedule: Schedule,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -67,7 +68,7 @@ pub async fn serve_until_drained(
     // installs one picks the backend for every service linking it. A failure here
     // is logged and ignored: a service that cannot export metrics should still
     // serve traffic, which is D67's rule applied to the metrics path too.
-    // Named on the way out, for the reason given on WRITE_DB_PORT above.
+    // Named on the way out, for the reason given on QUEUE_PORT above.
     let metrics_addr: SocketAddr = env_required("METRICS_LISTEN")?
         .parse()
         .map_err(|e| format!("METRICS_LISTEN is not a host:port address: {e}"))?;
@@ -79,7 +80,7 @@ pub async fn serve_until_drained(
     // recorder is a value nobody ever sees.
     watch_inputs.export_not_after();
 
-    // Named on the way out, for the reason given on WRITE_DB_PORT above.
+    // Named on the way out, for the reason given on QUEUE_PORT above.
     let addr: SocketAddr = env_required("LISTEN")?
         .parse()
         .map_err(|e| format!("LISTEN is not a host:port address: {e}"))?;
@@ -109,12 +110,17 @@ pub async fn serve_until_drained(
     // and a budget's clock must start when shutdown is REQUESTED. A `timeout`
     // around the serving future itself would bound the server's whole life
     // instead, and end the process one budget after boot, on every boot.
-    // THE MODULE'S SERVICES GO HERE. The write serves no RPC: it has no
-    // proto yet. Add each generated server to `routes` (for example
-    // `routes.add_service(FooServiceServer::new(Foo::new(channel)))`) and hand
-    // it `channel`, the balanced channel to the `-db` twin. Until then the
-    // channel is held for the life of the server and dropped after the drain.
+    // NO SERVICE IS MOUNTED, and that is the design (plan "Behaviour
+    // (`write`)": "no public RPC. It serves health only"). The listener exists
+    // for the readiness probe, a `tcpSocket` on this port, and answers every
+    // RPC `UNIMPLEMENTED` (`tests/boot.rs`).
     let routes = tonic::service::Routes::default();
+
+    // THE DRAIN RUNS BESIDE THE LISTENER and stops when shutdown is requested:
+    // it finishes the job in flight, settles the jobs it has not sent
+    // `DEFERRED`, and ends (`yadgar_write::drain`).
+    let (halt, halted) = tokio::sync::watch::channel(false);
+    let draining = tokio::spawn(drain.run(halted));
 
     let (ask_to_stop, stop_requested) = tokio::sync::oneshot::channel();
     let serving = tokio::spawn(server.add_routes(routes).serve_with_shutdown(addr, async {
@@ -125,6 +131,7 @@ pub async fn serve_until_drained(
             () = signals => {}
             () = rotate::watch(watch_inputs, schedule) => {}
         }
+        let _ = halt.send(true);
     };
     match drain_within(serving, ask_to_stop, stop, DRAIN_BUDGET).await {
         // NAMED, not a bare `?` (ledger 1333). `serve_with_shutdown`'s error
@@ -148,6 +155,14 @@ pub async fn serve_until_drained(
         ),
     }
 
-    drop(channel);
+    // The same budget again, for the job in flight. A drain that overruns it
+    // is abandoned: its job keeps its lease and returns as a suspect, charged
+    // one attempt (plan "No head of line", rule 6).
+    if tokio::time::timeout(DRAIN_BUDGET, draining).await.is_err() {
+        tracing::error!(
+            budget_secs = DRAIN_BUDGET.as_secs(),
+            "the write drain did not stop within its budget; its job returns when the lease lapses"
+        );
+    }
     Ok(())
 }

@@ -1,0 +1,4 @@
+# THE OPERATOR API GROUPS THIS CHART'S DEFAULT RENDER NEEDS (ADR-0806).
+# `autoscaling.keda.enabled` defaults true (QU6, ADR-1702 QQ7), so the
+# default render carries a KEDA ScaledObject and its render check.
+keda.sh/v1alpha1

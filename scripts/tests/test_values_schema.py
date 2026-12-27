@@ -15,7 +15,7 @@ schema line). A LEAF is `{}` — no type, no enum, no default, no required. `wri
 ships no retained typed leaf today (unlike gateway's `toolsPoll.intervalSeconds`
 or the twins' `database.migrationLockTimeoutSeconds`), so nothing here is
 exempted from that rule, and `required` on any new key is explicitly OUT OF
-SCOPE for this PR — `tls.enabled` and `writeDb.tls.enabled` get `required` in
+SCOPE for this PR — `tls.enabled` and `queue.tls.enabled` get `required` in
 C-SVb (ADR-0845, ADR-0857/K-8), never in D-S.
 
 THE TWO EXTRAS (keys `values.yaml` omits by design, found by grepping
@@ -54,6 +54,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from declared_api_versions import declared_api_versions
 
 REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "chart"
@@ -109,15 +111,52 @@ OPEN_VALUES_PATHS = ("resources", "rollingUpdate")
 # (ADR-0847), because a schema `type: string` or `enum` would pre-empt the
 # named refusal a bare `off` needs — YAML reads it as `false` (coordinator
 # convention item 1). BOOLEAN_SWITCHES is the typed subset.
-REQUIRED_NO_DEFAULT = ("tls.enabled", "writeDb.tls.enabled", "tls.clientAuth")
-BOOLEAN_SWITCHES = ("tls.enabled", "writeDb.tls.enabled")
+#
+# `autoscaling.prometheusServerAddress` JOINED THIS SET IN QU6 (#1025): each
+# deployment names its own Prometheus, so it has no default and is untyped.
+REQUIRED_NO_DEFAULT = (
+    "tls.enabled",
+    "queue.tls.enabled",
+    "tls.clientAuth",
+    "autoscaling.prometheusServerAddress",
+)
+# `autoscaling.keda.enabled` (QU6) is typed boolean like the TLS switches, and
+# unlike them ships a default (`true`, plan "Behaviour (`write`)").
+BOOLEAN_SWITCHES = ("tls.enabled", "queue.tls.enabled", "autoscaling.keda.enabled")
+
+# THE REQUIRED KEYS THAT SHIP A DEFAULT AND STAY UNTYPED (QU6): the plan makes
+# every `drain.*`, `sinks.*` and `autoscaling.*` knob schema-`required` with its
+# value. `render-checks.yaml` owns the type of each one listed here (ADR-0847),
+# and the four parent blocks are required so a deleted block is refused too.
+REQUIRED_WITH_DEFAULT = (
+    "queue",
+    "drain",
+    "sinks",
+    "sinks.memory",
+    "sinks.wiki",
+    "sinks.memory.host",
+    "sinks.memory.port",
+    "sinks.wiki.host",
+    "sinks.wiki.port",
+    "autoscaling",
+    "autoscaling.keda",
+    "autoscaling.keda.enabled",
+    "autoscaling.keda.apiVersion",
+    "autoscaling.minReplicas",
+    "autoscaling.maxReplicas",
+)
+
+# `autoscaling.minReplicas` carries the plan's schema `minimum` 1 and NO `type`
+# (QU6): a string passes the schema, so `render-checks.yaml` keeps its named
+# whole-number refusal for it.
+SCHEMA_MINIMUM_ONLY = {"autoscaling.minReplicas": {"minimum": 1}}
 
 # THE TYPED, BOUNDED, REQUIRED LEAVES THAT DO SHIP A DEFAULT. Each is
 # `type: integer` with a `minimum` and `maximum`, and its parent lists it under
 # `required`. Unlike REQUIRED_NO_DEFAULT each IS in `chart/values.yaml` (an
 # explicit value, never compiled in).
 #
-# `writeDb.requestTimeoutSeconds` (ADR-0925 Q-C1, ledger 1490; default 14 under
+# `queue.requestTimeoutSeconds` (ADR-0925 Q-C1, ledger 1490; default 14 under
 # ADR-1006): the bounds are `yadgar_dial`'s `min_request_timeout()` and
 # `max_request_timeout()`; `tests/chart_request_timeout.rs` holds them to the
 # pinned crate.
@@ -125,8 +164,23 @@ BOOLEAN_SWITCHES = ("tls.enabled", "writeDb.tls.enabled")
 # `server.limits.*` (ADR-1006): the bounds are `yadgar_lifecycle`'s
 # `ServerLimits::*` ranges; `tests/chart_server_limits.rs` holds them to the
 # pinned crate.
+#
+# `drain.*` (QU6): the bounds are the proto's (`ClaimWritesRequest`,
+# `WriteOutcome.retry_after_seconds`), and the binary refuses the same ranges at
+# boot (`yadgar_write::config`). `sinks.*.requestTimeoutSeconds` is bounded like
+# `queue.requestTimeoutSeconds`. `autoscaling.targetOldestReadyAgeSeconds` is
+# 1-3600.
 REQUIRED_BOUNDED_INTEGER = {
-    "writeDb.requestTimeoutSeconds": (14, 59),
+    "queue.requestTimeoutSeconds": (14, 59),
+    "drain.pollMilliseconds": (1, 3600000),
+    "drain.batch": (1, 100),
+    "drain.leaseSeconds": (1, 300),
+    "drain.maxAttempts": (1, 50),
+    "drain.backoffBaseSeconds": (1, 3600),
+    "drain.backoffMaxSeconds": (1, 3600),
+    "sinks.memory.requestTimeoutSeconds": (14, 59),
+    "sinks.wiki.requestTimeoutSeconds": (14, 59),
+    "autoscaling.targetOldestReadyAgeSeconds": (1, 3600),
     "server.limits.maxConcurrentStreams": (1, 10000),
     "server.limits.keepaliveIntervalSeconds": (1, 3600),
     "server.limits.keepaliveTimeoutSeconds": (1, 600),
@@ -143,12 +197,16 @@ def helm(*arguments: str) -> subprocess.CompletedProcess[str]:
         "`helm lint and render` pre-commit hook — install helm rather than "
         "letting either report a pass it did not earn."
     )
+    # THE DECLARED OPERATOR GROUPS ON EVERY RENDER (ADR-0806), as the shared
+    # gates pass them: KEDA is on at this chart's defaults (QU6).
+    if arguments and arguments[0] == "template":
+        arguments = (*arguments, *declared_api_versions(Path(arguments[2])))
     return subprocess.run([binary, *arguments], capture_output=True, text=True)
 
 
 def render(*arguments: str) -> subprocess.CompletedProcess[str]:
     # `-f CI_VALUES` FIRST, ALWAYS, WHEN THE FILE EXISTS (ADR-0845, C-SVb):
-    # `tls.enabled` and `writeDb.tls.enabled` carry no default any more, and
+    # `tls.enabled` and `queue.tls.enabled` carry no default any more, and
     # this chart's own `ci/values.yaml` is the one place that states the
     # baseline every other render in this file renders against — the same
     # contract `chart_values_override.py` documents for the shared
@@ -245,9 +303,12 @@ def leaf_type_violations(node: dict, prefix: str = "") -> list[str]:
     for key in ("type", "enum", "default"):
         if key in node and prefix not in BOOLEAN_SWITCHES and prefix not in REQUIRED_BOUNDED_INTEGER:
             violations.append(key)
+    if "minimum" in node and prefix not in REQUIRED_BOUNDED_INTEGER and prefix not in SCHEMA_MINIMUM_ONLY:
+        violations.append("minimum")
     if "required" in node:
         required_paths = {f"{prefix}.{name}" if prefix else name for name in node["required"]}
-        if not required_paths <= set(REQUIRED_NO_DEFAULT) | set(REQUIRED_BOUNDED_INTEGER):
+        allowed = set(REQUIRED_NO_DEFAULT) | set(REQUIRED_BOUNDED_INTEGER) | set(REQUIRED_WITH_DEFAULT)
+        if not required_paths <= allowed:
             violations.append("required")
     for key, subschema in (node.get("properties") or {}).items():
         subprefix = f"{prefix}.{key}" if prefix else key
@@ -298,8 +359,44 @@ def test_the_extras_are_leaves_inside_closed_blocks():
 def test_no_type_enum_default_or_required_anywhere():
     schema = load_schema()
     assert "type" not in schema
-    assert "required" not in schema
     assert leaf_type_violations(schema) == []
+
+
+def test_every_drain_sinks_and_autoscaling_knob_is_required():
+    """QU6: every `drain.*`, `sinks.*` and `autoscaling.*` knob is schema-`required`
+    (plan "Behaviour (`write`)"), each parent included, so a values file that drops
+    one is refused naming it rather than rendering a pod that refuses to boot."""
+    schema = load_schema()
+    assert set(schema.get("required", [])) == {"queue", "drain", "sinks", "autoscaling"}
+    for root in ("drain", "sinks", "autoscaling"):
+        blocks = [(root, schema["properties"][root])]
+        blocks += list(schema_blocks(schema["properties"][root]["properties"], root))
+        for path, block in blocks:
+            assert sorted(block.get("required", [])) == sorted(block["properties"]), path
+    assert load_values()["drain"] == {
+        "pollMilliseconds": 500,
+        "batch": 20,
+        "leaseSeconds": 120,
+        "maxAttempts": 20,
+        "backoffBaseSeconds": 30,
+        "backoffMaxSeconds": 3600,
+    }
+    assert load_values()["sinks"]["memory"]["requestTimeoutSeconds"] == 14
+    assert load_values()["sinks"]["wiki"]["requestTimeoutSeconds"] == 14
+    autoscaling = load_values()["autoscaling"]
+    assert autoscaling["keda"]["enabled"] is True
+    assert (autoscaling["minReplicas"], autoscaling["maxReplicas"]) == (2, 4)
+    assert autoscaling["targetOldestReadyAgeSeconds"] == 30
+    assert "prometheusServerAddress" not in autoscaling
+
+
+def test_the_replica_floor_carries_only_the_plans_schema_minimum():
+    schema = load_schema()
+    for path, expected in SCHEMA_MINIMUM_ONLY.items():
+        leaf = schema
+        for step in path.split("."):
+            leaf = leaf["properties"][step]
+        assert leaf == expected, path
 
 
 def test_the_retained_leaves_are_untyped_task_ships_none():
@@ -310,7 +407,12 @@ def test_the_retained_leaves_are_untyped_task_ships_none():
     """
     schema = load_schema()
     for path in schema_leaves(schema["properties"]):
-        if path in RESERVED or path in BOOLEAN_SWITCHES or path in REQUIRED_BOUNDED_INTEGER:
+        if (
+            path in RESERVED
+            or path in BOOLEAN_SWITCHES
+            or path in REQUIRED_BOUNDED_INTEGER
+            or path in SCHEMA_MINIMUM_ONLY
+        ):
             continue
         leaf = schema
         for step in path.split("."):
@@ -439,7 +541,7 @@ def test_two_levels_down_typo_is_refused_by_name(tmp_path):
     assert "namespac" in result.stderr
 
 
-# ── RED CASES: `tls.enabled` AND `writeDb.tls.enabled` CARRY NO DEFAULT (ADR-0845) ──
+# ── RED CASES: `tls.enabled` AND `queue.tls.enabled` CARRY NO DEFAULT (ADR-0845) ──
 #
 # Schema refusals below assert the stable WRAPPER sentence plus the key and
 # its path segment only, never helm's per-leaf wording — measured identical
@@ -452,12 +554,12 @@ SCHEMA_REFUSAL_WRAPPER = "values don't meet the specifications of the schema(s)"
 
 @pytest.mark.parametrize(
     ("key", "parent", "var"),
-    [("tls", "tls", "LISTEN_TLS_ENABLED"), ("writeDb", "writeDb.tls", "WRITE_DB_TLS_ENABLED")],
+    [("tls", "tls", "LISTEN_TLS_ENABLED"), ("queue", "queue.tls", "QUEUE_TLS_ENABLED")],
 )
 def test_enabled_wrong_type_is_refused_by_the_schema_naming_key_and_path(
     tmp_path, key, parent, var
 ):
-    body = {key: {"enabled": "true"}} if key == "tls" else {"writeDb": {"tls": {"enabled": "true"}}}
+    body = {key: {"enabled": "true"}} if key == "tls" else {"queue": {"tls": {"enabled": "true"}}}
     result = render("-f", values_file(tmp_path, f"wt-{key}", body))
     assert result.returncode != 0, result.stdout
     assert SCHEMA_REFUSAL_WRAPPER in result.stderr, result.stderr
@@ -465,7 +567,7 @@ def test_enabled_wrong_type_is_refused_by_the_schema_naming_key_and_path(
     assert parent.split(".")[-1] in result.stderr or parent in result.stderr
 
 
-@pytest.mark.parametrize("path", ["tls", "writeDb"])
+@pytest.mark.parametrize("path", ["tls", "queue"])
 def test_enabled_null_is_refused_by_the_schema_naming_the_key(tmp_path, path):
     """`enabled: null` is NOT the same shape as the whole block set to null,
     below: `values.yaml` carries no default for `enabled` any more, so
@@ -474,7 +576,7 @@ def test_enabled_null_is_refused_by_the_schema_naming_the_key(tmp_path, path):
     merged values as a value, and the schema refuses it as the wrong type
     rather than as a missing key.
     """
-    body = {"tls": {"enabled": None}} if path == "tls" else {"writeDb": {"tls": {"enabled": None}}}
+    body = {"tls": {"enabled": None}} if path == "tls" else {"queue": {"tls": {"enabled": None}}}
     result = render("-f", values_file(tmp_path, f"null-{path}", body))
     assert result.returncode != 0, result.stdout
     assert SCHEMA_REFUSAL_WRAPPER in result.stderr, result.stderr
@@ -493,14 +595,14 @@ def test_tls_block_null_is_refused_naming_tls_by_the_render_check(tmp_path):
     assert "`tls` is absent from the values, so `tls.enabled` cannot be read" in result.stderr
 
 
-def test_write_db_tls_block_null_is_refused_naming_write_db_tls_by_the_render_check(tmp_path):
+def test_queue_tls_block_null_is_refused_naming_queue_tls_by_the_render_check(tmp_path):
     result = render(
-        "-f", values_file(tmp_path, "writedb-tls-null-block", "writeDb:\n  tls:\n")
+        "-f", values_file(tmp_path, "writedb-tls-null-block", "queue:\n  tls:\n")
     )
     assert result.returncode != 0, result.stdout
     assert (
-        "`writeDb.tls.enabled` cannot be read" in result.stderr
-        or "`writeDb.tls` is absent" in result.stderr
+        "`queue.tls.enabled` cannot be read" in result.stderr
+        or "`queue.tls` is absent" in result.stderr
     )
 
 
@@ -530,14 +632,14 @@ def deployment_env(stdout: str) -> dict[str, str]:
 def test_k1_unconditional_render_matches_the_switch(tmp_path, enabled):
     body = {
         "tls": {"enabled": enabled, "clientAuth": "off"},
-        "writeDb": {"tls": {"enabled": enabled}},
+        "queue": {"tls": {"enabled": enabled}},
     }
     result = render("-f", values_file(tmp_path, f"k1-{enabled}", body))
     assert result.returncode == 0, result.stderr
     env = deployment_env(result.stdout)
     want = "1" if enabled else "0"
     assert env["LISTEN_TLS_ENABLED"] == want, env
-    assert env["WRITE_DB_TLS_ENABLED"] == want, env
+    assert env["QUEUE_TLS_ENABLED"] == want, env
     # B-U5: the mode renders UNCONDITIONALLY too — the binary refuses its
     # absence whether or not TLS is on.
     assert env["LISTEN_TLS_CLIENT_AUTH"] == "off", env
@@ -563,7 +665,7 @@ def without_ci_values(*arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_client_auth_absent_is_refused_by_the_schema_naming_the_key(tmp_path):
-    body = {"tls": {"enabled": True}, "writeDb": {"tls": {"enabled": True}}}
+    body = {"tls": {"enabled": True}, "queue": {"tls": {"enabled": True}}}
     result = without_ci_values("-f", values_file(tmp_path, "ca-absent", body))
     assert result.returncode != 0, result.stdout
     assert SCHEMA_REFUSAL_WRAPPER in result.stderr, result.stderr
@@ -580,7 +682,11 @@ def test_client_auth_absent_is_refused_by_the_render_check_where_no_schema_runs(
     schema = json.loads((copy / "values.schema.json").read_text())
     schema["properties"]["tls"]["required"] = ["enabled"]
     (copy / "values.schema.json").write_text(json.dumps(schema))
-    body = {"tls": {"enabled": True}, "writeDb": {"tls": {"enabled": True}}}
+    body = {
+        "tls": {"enabled": True},
+        "queue": {"tls": {"enabled": True}},
+        "autoscaling": {"prometheusServerAddress": "http://prometheus.ci.invalid:9090"},
+    }
     result = helm("template", "x", str(copy), "-f", values_file(tmp_path, "ca-absent-k1", body))
     assert result.returncode != 0, result.stdout
     assert "`tls.clientAuth` is absent" in result.stderr
@@ -788,11 +894,19 @@ def test_dropping_tls_required_degrades_the_bare_lint_message(tmp_path):
     shutil.copytree(CHART, copy)
     schema = json.loads((copy / "values.schema.json").read_text())
     schema["properties"]["tls"]["required"] = []
-    schema["properties"]["writeDb"]["properties"]["tls"]["required"] = []
+    schema["properties"]["queue"]["properties"]["tls"]["required"] = []
     (copy / "values.schema.json").write_text(json.dumps(schema))
 
+    # `autoscaling.prometheusServerAddress` (QU6) is required with no default
+    # too; it is stated here so the lint reaches the TLS switches this case is
+    # about, and not the schema's refusal of that key.
     result = subprocess.run(
-        ["helm", "lint", "--strict", str(copy)], capture_output=True, text=True
+        [
+            "helm", "lint", "--strict", str(copy),
+            "--set", "autoscaling.prometheusServerAddress=http://prometheus.ci.invalid:9090",
+        ],
+        capture_output=True,
+        text=True,
     )
     combined = result.stdout + result.stderr
     assert result.returncode != 0, (
@@ -810,16 +924,18 @@ def test_dropping_tls_required_degrades_the_bare_lint_message(tmp_path):
 
 
 def test_wrong_type_toggle_is_a_render_check_not_a_schema_line(tmp_path):
-    """The schema is UNTYPED on leaves (ADR-0847): `autoscaling.enabled: "false"`
-    passes the schema and reaches `render-checks.yaml`'s own `kindIs "bool"`
-    guard (D-M, ledger 1135), landed on `main` before this PR.
+    """The schema is UNTYPED on leaves (ADR-0847): `autoscaling.keda.apiVersion: 1`
+    passes the schema. `autoscaling.keda.enabled` is the exception the plan makes
+    (QU6, typed boolean), so `"false"` there is refused by the schema, naming its
+    path, and never by an additional-property line.
     """
-    body = {"autoscaling": {"enabled": "false"}}
+    body = {"autoscaling": {"keda": {"enabled": "false"}}}
     result = render(
         "--api-versions", "keda.sh/v1alpha1", "-f", values_file(tmp_path, "t1", body)
     )
     assert result.returncode != 0
-    assert "must be true or false" in result.stderr
+    # helm 3 names the path dotted, helm 4 as a JSON pointer.
+    assert "autoscaling.keda.enabled" in result.stderr or "/autoscaling/keda/enabled" in result.stderr
     assert "additional propert" not in result.stderr.lower()
 
 
@@ -830,10 +946,12 @@ def test_block_scalar_is_a_render_check_not_a_schema_line(tmp_path):
     assert "additional propert" not in result.stderr.lower()
 
 
-def test_deleted_autoscaling_enabled_is_a_render_check_not_a_schema_line(tmp_path):
-    result = render("-f", values_file(tmp_path, "t3", "autoscaling:\n  enabled:\n"))
+def test_deleted_autoscaling_keda_enabled_is_refused_naming_it(tmp_path):
+    """A null `enabled` is deleted by helm (no default restored); the schema's
+    `required` then names it, never an additional-property line."""
+    result = render("-f", values_file(tmp_path, "t3", "autoscaling:\n  keda:\n    enabled:\n"))
     assert result.returncode != 0
-    assert "is absent" in result.stderr
+    assert "enabled" in result.stderr
     assert "additional propert" not in result.stderr.lower()
 
 
@@ -855,7 +973,7 @@ def test_extra_image_digest_renders_clean(tmp_path):
 
 def test_untyped_leaf_accepts_a_stringly_set(tmp_path):
     """Type is not the schema's job (ADR-0847): `--set-string` on a leaf renders clean."""
-    result = render("--set-string", "replicaCount=2")
+    result = render("--set-string", "autoscaling.maxReplicas=3")
     assert result.returncode == 0, result.stderr
 
 
@@ -882,10 +1000,11 @@ def test_the_default_render_is_unchanged(tmp_path):
         for document in yaml.safe_load_all(result.stdout)
         if isinstance(document, dict) and document.get("apiVersion")
     ]
-    assert len(objects) == 4
+    assert len(objects) == 5
     assert sorted(document["kind"] for document in objects) == [
         "Deployment",
         "PodDisruptionBudget",
+        "ScaledObject",
         "Service",
         "ServiceAccount",
     ]
