@@ -308,5 +308,5 @@ def test_a_string_autoscaling_toggle_is_refused_before_the_floor_is_read(tmp_pat
     `minReplicas: 0` never slips past the floor behind it."""
     body = overlay("autoscaling.minReplicas", 0)
     body["autoscaling"]["keda"] = {"enabled": "false"}
-    combined = refused_naming(body, "/autoscaling/keda/enabled", tmp_path, *KEDA)
+    combined = refused_naming(body, "autoscaling.keda.enabled", tmp_path, *KEDA)
     assert "boolean" in combined and "at least 2" not in combined, combined

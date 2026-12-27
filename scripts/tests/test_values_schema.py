@@ -934,7 +934,8 @@ def test_wrong_type_toggle_is_a_render_check_not_a_schema_line(tmp_path):
         "--api-versions", "keda.sh/v1alpha1", "-f", values_file(tmp_path, "t1", body)
     )
     assert result.returncode != 0
-    assert "/autoscaling/keda/enabled" in result.stderr
+    # helm 3 names the path dotted, helm 4 as a JSON pointer.
+    assert "autoscaling.keda.enabled" in result.stderr or "/autoscaling/keda/enabled" in result.stderr
     assert "additional propert" not in result.stderr.lower()
 
 
