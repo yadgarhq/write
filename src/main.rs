@@ -1,5 +1,5 @@
 //! Wiring, and one decision worth naming: this service does NOT wait for
-//! `write-db` to be reachable before reporting ready.
+//! `queue` to be reachable before reporting ready.
 //!
 //! **THAT SENTENCE WAS FALSE UNTIL `dial` v0.2.0, and the pin move is what made
 //! it true.** The twin's own boot is gated — probe, migrate, then listen (D69) —
@@ -9,7 +9,7 @@
 //! `connect_with` propagated the resolver's error before it ever reached the
 //! empty-answer branch — and the `?` on the dial below turned it into a failed
 //! boot. So the cascading outage this
-//! paragraph exists to reject is exactly what a `write-db` that had not finished
+//! paragraph exists to reject is exactly what a `queue` that had not finished
 //! migrating produced. ADR-0532 made the boot dial lazy: the name is seeded into
 //! the balancer and dialled until an address answers, `connect` returns a
 //! channel, and the failure moves to the request — which is what the rest of
@@ -21,7 +21,7 @@
 //!
 //! **WHAT IT COSTS, stated rather than left to be found.** The readiness probe
 //! is a `tcpSocket` on the gRPC port, so this pod reports Ready as soon as it is
-//! listening. With `write-db` absent that is a pod that is Ready and answers
+//! listening. With `queue` absent that is a pod that is Ready and answers
 //! UNAVAILABLE to EVERY RPC it serves, because this service is a facade over its
 //! twin and holds no state of its own. That is a larger share of the surface
 //! than the gateway loses when one of its two upstreams goes, and it is said
@@ -58,9 +58,12 @@
 //! Dialling or listening in cleartext instead is the silent downgrade this whole
 //! change exists to remove, so there is no path here that does it.
 
+use yadgar_write::config::{DrainConfig, SinksConfig};
+use yadgar_write::drain::Drain;
 use yadgar_write::rotate;
 use yadgar_write::serve;
-use yadgar_write::upstream::{self, UpstreamTls, WRITE_DB};
+use yadgar_write::sinks;
+use yadgar_write::upstream::{self, UpstreamTls, QUEUE};
 
 /// Boot steps that would not fit here: see the module's own note on why a
 /// binary-only module rather than more of this file.
@@ -98,7 +101,7 @@ fn env_required(key: &str) -> Result<String, String> {
     }
 }
 
-/// The `write-db` boot refusal — and the listener's — flattened through the
+/// The `queue` boot refusal — and the listener's — flattened through the
 /// estate's one error-chain walker (ledger 733, ledger 740, ADR-0591) instead
 /// of a second copy.
 ///
@@ -184,18 +187,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // The HEADLESS Service name (D23). Resolving it yields every ready pod
     // address rather than one virtual IP.
-    let db_host = env_required("WRITE_DB_HOST")?;
+    let db_host = env_required("QUEUE_HOST")?;
     // NAMED on the way out. A bare `?` here would print the parse error alone —
     // `invalid digit found in string`, and for the two addresses in `boot`
     // `invalid socket address syntax` — which tells an operator neither which
     // variable was wrong nor what it held. (While `main` returned `Result` it
     // was worse: Debug printed `ParseIntError { kind: InvalidDigit }` and
     // `AddrParseError(())`.)
-    let db_port: u16 = env_required("WRITE_DB_PORT")?
+    let db_port: u16 = env_required("QUEUE_PORT")?
         .parse()
-        .map_err(|e| format!("WRITE_DB_PORT is not a port number: {e}"))?;
+        .map_err(|e| format!("QUEUE_PORT is not a port number: {e}"))?;
 
-    // REQUIRED, NO DEFAULT (ADR-0845). `WRITE_DB_TLS_ENABLED` is exactly "1"
+    // REQUIRED, NO DEFAULT (ADR-0845). `QUEUE_TLS_ENABLED` is exactly "1"
     // (TLS) or "0" (cleartext); absent or anything else refuses the boot. Every
     // server in the estate serves TLS (ledger 1294), so "0" is the explicit
     // reverted state, not a fallback: it can be flipped back on its own, and it
@@ -203,15 +206,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     //
     // `.to_string()` on the way out. It dates from when `main` returned
     // `Result` and Rust printed a bare `?` here with Debug, as
-    // `NoCaFile("WRITE_DB")`. `main` prints Display now, so the conversion no
+    // `NoCaFile("QUEUE")`. `main` prints Display now, so the conversion no
     // longer changes what the operator reads; it stays as the sentence it
     // always produced.
-    let db_tls = UpstreamTls::from_env(WRITE_DB).map_err(|e| e.to_string())?;
+    let db_tls = UpstreamTls::from_env(QUEUE).map_err(|e| e.to_string())?;
 
     // NO COMPILED-IN DEFAULT (ADR-0569, ADR-0925 Q-C1). Read with the rest of the
     // configuration, before the dial, so an unset, zero or out-of-range value
-    // refuses the boot naming the variable and `writeDb.requestTimeoutSeconds`.
+    // refuses the boot naming the variable and `queue.requestTimeoutSeconds`.
     let request_timeout = upstream::request_timeout_from_env().map_err(|e| e.to_string())?;
+
+    // THE DRAIN AND ITS SINKS (QU6), read before any dial for the same reason:
+    // every knob is required, and a value `queue-db` would refuse on every
+    // claim or settle refuses the boot instead, naming the variable.
+    let drain_config = DrainConfig::from_env()?;
+    let sinks_config = SinksConfig::from_env()?;
 
     // STEP 2A OF THE ROTATION-KNOB CUT-OVER (ADR-0569, ADR-0570). The document
     // `yadgarhq/config` renders into the `shared` ConfigMap, mounted at
@@ -263,10 +272,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         reresolve_secs = yadgar_dial::reresolve_interval().as_secs(),
         tls = db_tls.is_some(),
         request_timeout_secs = request_timeout.as_secs(),
-        "connected to write-db"
+        "connected to queue"
     );
 
-    boot::serve_until_drained(server, tls, channel, watch_inputs, schedule).await
+    // THE SINKS TAKE THE QUEUE HOP'S TRUST ANCHOR AND CLIENT IDENTITY
+    // (`sinks::connect` says why), each verified against its own host.
+    let sinks = sinks::connect(&sinks_config, db_tls.as_ref())
+        .await
+        .map_err(|e| refusal(&e))?;
+    let drain = Drain::new(channel, request_timeout, sinks, drain_config);
+
+    boot::serve_until_drained(server, tls, drain, watch_inputs, schedule).await
 }
 
 #[cfg(test)]
@@ -349,7 +365,7 @@ mod tests {
         let tls = upstream_tls(ca.path(), "not a server name");
 
         let error = yadgar_write::upstream::connect(
-            "write-db",
+            "queue",
             50051,
             Some(&tls),
             std::time::Duration::from_secs(30),
@@ -371,21 +387,21 @@ mod tests {
     }
 
     /// `UpstreamTls` assembled the way a DEPLOYMENT assembles it — through
-    /// `from_lookup` over the `WRITE_DB_TLS_*` names — rather than by hand, so
+    /// `from_lookup` over the `QUEUE_TLS_*` names — rather than by hand, so
     /// the test cannot configure a shape `main` could never produce.
     fn upstream_tls(
         ca_file: &std::path::Path,
         domain: &str,
     ) -> yadgar_write::upstream::UpstreamTls {
         let vars = [
-            ("WRITE_DB_TLS_ENABLED".to_string(), "1".to_string()),
+            ("QUEUE_TLS_ENABLED".to_string(), "1".to_string()),
             (
-                "WRITE_DB_TLS_CA_FILE".to_string(),
+                "QUEUE_TLS_CA_FILE".to_string(),
                 ca_file.display().to_string(),
             ),
-            ("WRITE_DB_TLS_DOMAIN".to_string(), domain.to_string()),
+            ("QUEUE_TLS_DOMAIN".to_string(), domain.to_string()),
         ];
-        yadgar_write::upstream::UpstreamTls::from_lookup(yadgar_write::upstream::WRITE_DB, |key| {
+        yadgar_write::upstream::UpstreamTls::from_lookup(yadgar_write::upstream::QUEUE, |key| {
             vars.iter()
                 .find(|(k, _)| k == key)
                 .map(|(_, v)| v.to_string())

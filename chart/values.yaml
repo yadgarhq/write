@@ -7,26 +7,35 @@ image:
   repository: ghcr.io/yadgarhq/write
   tag: latest
 
-# At least two, always (D55) — and here it is load-bearing rather than
-# ceremonial: D23's client-side balancing cannot be exercised by one replica of
-# the caller talking to one replica of the callee.
-replicaCount: 2
+# NO `replicaCount`: an HPA owns the count in both autoscaling modes (QU6).
+# With `autoscaling.keda.enabled` true, KEDA's HPA scales between
+# `autoscaling.minReplicas` and `autoscaling.maxReplicas`; with it false, the
+# chart's own HPA holds `autoscaling.minReplicas` exactly. See
+# `templates/deployment.yaml` for why the Deployment renders no `replicas:`
+# while KEDA owns the count.
 
 resources:
   requests:
     cpu: 50m
     memory: 32Mi
   limits:
-    memory: 128Mi
+    # A CLAIM HOLDS UP TO `drain.batch` JOBS OF UP TO 4 MiB EACH (#1241 item
+    # 2): at the shipped batch of 20 that is about 80 MiB on the wire, and the
+    # decoded answer is a second copy while it is read. The claim decode limit
+    # is `drain.batch` x (4 MiB + 64 KiB) + 64 KiB
+    # (`yadgar_write::drain::claim_decode_limit`), so this limit is sized for
+    # two copies of a full batch plus the process. Lower `drain.batch` before
+    # lowering this.
+    memory: 384Mi
 
-# The HEADLESS Service of the -db twin (D23). Resolving this name yields every
-# ready pod address rather than one virtual IP, which is what makes client-side
-# balancing possible at all.
-writeDb:
-  host: write-db
-  port: 50051
+# THE `queue` LOGIC TIER (yadgarhq/queue), which `write` claims jobs from and
+# settles them to (`ClaimWrites`, `SettleWrites`). `queue` admits only the
+# `write-caller` leaf on both (QU5).
+queue:
+  host: queue
+  port: 50052
 
-  # HOW LONG ONE REQUEST TO write-db MAY WAIT for a peer that is connected and
+  # HOW LONG ONE REQUEST TO queue MAY WAIT for a peer that is connected and
   # never replies, in whole seconds (ADR-0705, ADR-0925 Q-C1). The binary has NO
   # compiled-in default (ADR-0569); this explicit default is the only place 14
   # lives, and `chart/values.schema.json` makes the key `required`.
@@ -38,15 +47,17 @@ writeDb:
   #
   # THE TIMEOUT CHAIN SHRINKS INWARD (ADR-1006): each hop's timeout sits
   # strictly below its caller's, so the innermost component reports the real
-  # fault. 14 is below the gateway's 16 for its hop to write, and above write-db's
-  # pool acquire timeout (12s under ADR-1006): a request waiting on a pool slot
-  # must be allowed to wait as long as the pool does. 14 is also dial's floor,
+  # fault. 14 is dial's floor,
   # so this default cannot go lower. Neither neighbour's value is visible from
   # this chart; the cross-chart check belongs to the parent chart
   # (`yadgarhq/yadgar`), ledger 1524.
   requestTimeoutSeconds: 14
 
-  # The TRANSPORT to that twin. Every server in the estate serves TLS (ledger
+  # The TRANSPORT to `queue`, AND TO EVERY SINK (QU6). The sinks are dialled
+  # with this block's CA bundle and client identity: one `write-caller` leaf is
+  # presented to `queue`, `memory` and `wiki` alike (#855). `domain` below
+  # applies to `queue` only; each sink is verified against its own `host`.
+  # Every server in the estate serves TLS (ledger
   # 1294), and `enabled` below ships no default (ADR-0845): each deployment
   # states whether this hop uses it. With `true`, a bearer token and
   # every write body are encrypted and the twin's certificate is verified.
@@ -64,7 +75,7 @@ writeDb:
     # be the one compiled-in default this knob has left — invisible at the
     # point of use and wrong the day somebody relies on it.
     # `chart/values.schema.json` marks the key `required`, so an adopter who
-    # omits it meets a render-time refusal naming `writeDb.tls.enabled` rather
+    # omits it meets a render-time refusal naming `queue.tls.enabled` rather
     # than a hop that silently dials cleartext. `chart/ci/values.yaml` sets it
     # `true` so every shared gate that lints or renders this chart offline
     # still has a value to coalesce.
@@ -81,7 +92,7 @@ writeDb:
     # is the reverted state, and write logs a warning saying the hop is in
     # cleartext so nobody has to infer it.
     #
-    # The Secret holding the authority that signed write-db's certificate.
+    # The Secret holding the authority that signed queue's certificate.
     #
     # A SECRET, THOUGH A CA IS PUBLIC — because that is where an issuer actually
     # writes it. Reading it here claims no confidentiality the certificate does
@@ -89,14 +100,14 @@ writeDb:
     #
     # NOT A PEM PASTED INTO THIS FILE. The authority rotates, and a copy in git
     # is correct only until the rotation nobody remembered to follow.
-    caSecret: write-db-tls
+    caSecret: queue-tls
     # The key inside that Secret which holds the bundle, mounted as `ca.pem`.
     # Named rather than assumed: `ca.crt` is what cert-manager calls it, and a
     # Secret assembled by hand for a deployment cert-manager does not run in is
     # free to call it something else.
     caSecretKey: ca.crt
-    # The name write-db's certificate is verified against, when it is NOT
-    # `writeDb.host`.
+    # The name queue's certificate is verified against, when it is NOT
+    # `queue.host`.
     #
     # EMPTY IS THE RIGHT ANSWER ALMOST ALWAYS. Client-side balancing dials pod
     # ADDRESSES, and a certificate names a HOST — so leaving this empty verifies
@@ -105,11 +116,11 @@ writeDb:
     # certificate issued for something else, such as a per-namespace FQDN.
     domain: ""
 
-    # WHO THIS SERVICE SAYS IT IS WHEN IT DIALS write-db — mutual TLS (ADR-0516).
+    # WHO THIS SERVICE SAYS IT IS WHEN IT DIALS queue — mutual TLS (ADR-0516).
     #
     # A THIRD DIRECTION, and it is not either of the two elsewhere in this file.
     # `tls` below is what write SERVES; `caSecret` above is how write VERIFIES
-    # write-db. This is what write PRESENTS to write-db, so write-db can authenticate
+    # queue. This is what write PRESENTS to queue, so queue can authenticate
     # the caller rather than accepting anything that reaches the port.
     #
     # WHY A CERTIFICATE RATHER THAN A NetworkPolicy: ADR-0516. A NetworkPolicy is
@@ -127,7 +138,7 @@ writeDb:
     # controls — but only where both sides hold a leaf this deployment issued
     # AND verifies. The server side is lifted into `yadgar-lifecycle`'s
     # `ServerTls` (B-U4, ADR-0846), whose `client_ca_root` verifies a caller's
-    # certificate. `write-db` checks this one once its own B-U5 adoption lands
+    # certificate. `queue` checks this one once its own B-U5 adoption lands
     # AND its `tls.clientAuth` is `required` (`off` checks nothing;
     # `optional` accepts a caller presenting none). Until then the
     # NetworkPolicy is the only ENFORCED control on this hop; the
@@ -152,7 +163,7 @@ writeDb:
     # expiry date and then fails hard.
     #
     # THE NAME IN THE CERTIFICATE IS `write-caller`, WHICH IS NOT A SERVICE NAME
-    # and is not meant to resolve. Nothing checks it today: write-db's
+    # and is not meant to resolve. Nothing checks it today: queue's
     # `client_ca_root` authenticates the DEPLOYMENT that issued the leaf, not
     # which service presented it. Distinguishing callers is a later change.
     clientCertSecret: ""
@@ -168,14 +179,54 @@ writeDb:
     # travels with them.
     clientKeySecretKey: tls.key
 
-# The TRANSPORT THIS SERVICE SERVES, which is the other half of `writeDb.tls`
+# THE DRAIN (plan "Behaviour (`write`)"). Every key is schema-`required`; the
+# binary has no compiled-in default for any of them (ADR-0569), and refuses to
+# boot on a value outside the range the proto bounds.
+drain:
+  # The sleep after a pass that claimed fewer than `batch` jobs. A pass that
+  # claimed `batch` jobs starts the next at once.
+  pollMilliseconds: 500
+  # `ClaimWritesRequest.limit`, 1-100. Also sizes the claim decode limit and
+  # therefore `resources.limits.memory` above.
+  batch: 20
+  # `ClaimWritesRequest.lease_seconds`, 1-300. `write` stops sending at half
+  # the lease and settles the unsent jobs `DEFERRED` with a 1 s retry.
+  leaseSeconds: 120
+  # `max_attempts` on every claim and settle, 1-50. A `RETRY` at or past it
+  # becomes a `GAVE_UP` notice.
+  maxAttempts: 20
+  # `RETRY` waits min(backoffBaseSeconds * 2^(attempts - 1),
+  # backoffMaxSeconds); a job deferred after its target answered UNAVAILABLE
+  # waits backoffBaseSeconds. Each 1-3600, base at most max. The engine's
+  # values (plan F4).
+  backoffBaseSeconds: 30
+  backoffMaxSeconds: 3600
+
+# THE SINKS: a closed map, one entry per sink module (plan "Behaviour
+# (`write`)"). `MEMORY_CREATE` goes to `memory`, `WIKI_CREATE` to `wiki`;
+# `sinks.graph` comes with QU15. A job whose target has no entry settles
+# `RETRY` and adds 1 to `yadgar_write_misconfigured_total`. TLS is
+# `queue.tls`'s.
+sinks:
+  memory:
+    host: memory
+    port: 50052
+    # Bounded 14-59 by `yadgar_dial`, as `queue.requestTimeoutSeconds` is. A
+    # call is cut off at this bound and settles `RETRY`.
+    requestTimeoutSeconds: 14
+  wiki:
+    host: wiki
+    port: 50052
+    requestTimeoutSeconds: 14
+
+# The TRANSPORT THIS SERVICE SERVES, which is the other half of `queue.tls`
 # above: that one encrypts the hop this pod DIALS, this one encrypts the hop the
 # gateway dials to reach this pod. Both halves have to exist before either is
 # worth turning on, which is why they ship in consecutive changes and default
 # off in both.
 #
 # PATHS AND A FLAG, NEVER AN ISSUER-SPECIFIC RESOURCE (D80) — the same shape
-# `writeDb.tls` uses, for the same reason. The chart names a Secret and the keys
+# `queue.tls` uses, for the same reason. The chart names a Secret and the keys
 # inside it, and the binary is handed two file paths. In the reference
 # deployment cert-manager writes that Secret; on EKS a Secret assembled by hand
 # produces something neither the chart nor the binary can tell apart. Nothing
@@ -208,8 +259,8 @@ tls:
   #
   # A `kubernetes.io/tls` Secret is what an issuer writes, and it carries
   # `tls.crt`, `tls.key` and usually `ca.crt` together. A CALLER mounts only the
-  # `ca.crt` out of its upstream's Secret — `writeDb.tls.caSecret` above names
-  # write-db's — while this pod mounts the certificate and the key out of its
+  # `ca.crt` out of its upstream's Secret — `queue.tls.caSecret` above names
+  # queue's — while this pod mounts the certificate and the key out of its
   # own. One object per service, read differently by each side.
   #
   # AN EMPTY VALUE IS A LEGITIMATE DEPLOYMENT RATHER THAN A MISSING ONE. It is
@@ -246,7 +297,7 @@ tls:
 # express, so `templates/render-checks.yaml` refuses it by name.
 #
 # A NEW BLOCK, because this chart had no `server:` block before; the leaves are
-# camelCase with a unit suffix, as `writeDb.requestTimeoutSeconds` is.
+# camelCase with a unit suffix, as `queue.requestTimeoutSeconds` is.
 #
 # `maxConnectionAgeSeconds` (ADR-1006, 30 min) is read by `yadgar-lifecycle`
 # from v0.4.0 on; older releases ignore the variable it renders (yaadgaar #417).
@@ -276,8 +327,8 @@ server:
 # it (ADR-0523).
 #
 # So write hashes the TLS files it read at boot — the serving certificate, its key,
-# the CA bundle write-db is verified against, and the client certificate and key
-# write presents to write-db — and when one of them changes it logs which, and the
+# the CA bundle queue is verified against, and the client certificate and key
+# write presents to queue — and when one of them changes it logs which, and the
 # old and new fingerprint, waits out this pod's splay, drains, and exits 0.
 # Kubelet restarts the container and the new process reads the fresh files.
 #
@@ -305,45 +356,41 @@ server:
 # `shared/shared.yaml` on any install and will drain and exit when an operator
 # edits it. That is ADR-0523 working, not a fault.
 
-# D68: scale on CONCURRENCY, not CPU. A -db waits on MariaDB and a logic service
-# waits on its -db, so both saturate at low CPU — a CPU-driven HPA stays quiet
-# exactly when the system is in trouble.
-#
-# The signal is call RATE per replica, read from D67's metrics. Rate rather than
-# a gauge because nothing tracks in-flight requests yet: rate is what the
-# instrumentation actually exposes today, and pretending otherwise would give a
-# scaler that reads nothing. Stated here rather than silently substituted.
+# SCALING ON THE BACKLOG (ADR-1702 QQ7): KEDA reads
+# `max(yadgar_queue_oldest_ready_age_seconds)`, the age of the oldest job ready
+# to claim, which `queue-db` exports (QU4). This amends ADR-0483's JetStream-lag
+# signal. Every key is schema-`required`. The values (30 s, 2, 4) are
+# provisional (plan QO5).
 autoscaling:
-  # D80: KEDA's CRD is not something every adopter has installed. `false` here
-  # is the chart's own default so `helm template`/`helm install` succeed on a
-  # bare cluster; the reference deployment in yadgarhq/deploy sets this true
-  # (autoscaling.enabled=true in its values for this chart) to get the scaling
-  # behaviour described above.
-  enabled: false
-
-  # THE GROUP-AND-VERSION STRING THE RENDER CHECK NAMES, recorded here beside the
-  # toggle so an operator upgrade that moved the version turns the check red rather
-  # than silently weakening it. Read off KEDA at the version the estate pins,
-  # `yadgarhq/deploy`'s `infra/keda.yaml` — chart `keda` from
-  # https://kedacore.github.io/charts.
-  # `chart/templates/render-checks.yaml` passes the same string as a literal, because
-  # the suite reads the invocation's arguments off the template;
-  # `test_autoscaling.py::test_the_render_check_names_the_group_the_values_file_records`
-  # is the gate that keeps the two one.
-  #
-  # NAMED `kedaOperator` RATHER THAN `keda`, so one concept has one spelling inside one
-  # file. The `-db` charts record theirs at `database.mariadbOperator.apiVersion`, and
-  # the chart that carries both keys carries them in a SINGLE values file an adopter
-  # reads top to bottom. `<operator>Operator.apiVersion` is that one spelling.
-  kedaOperator:
+  keda:
+    # `true`: render a `keda.sh/v1alpha1` ScaledObject and no HPA of the
+    # chart's own (KEDA owns the HPA it creates). `false`: render no
+    # ScaledObject, and a plain `autoscaling/v2` HPA holding
+    # `minReplicas` replicas, because ADR-0483 says every module chart ships an
+    # HPA and a PDB; nothing then scales on the backlog. The toggle is what the
+    # `portability` check asks of every CRD resource (D80). `true` needs KEDA
+    # in the target cluster, and the render refuses without its API
+    # (`templates/render-checks.yaml`); `chart/ci/api-versions.txt` declares
+    # it for the estate's offline renders (ADR-0806).
+    enabled: true
+    # THE GROUP-AND-VERSION STRING THE RENDER CHECK NAMES, recorded here beside
+    # the toggle so an operator upgrade that moved the version turns the check
+    # red rather than silently weakening it. `chart/templates/render-checks.yaml`
+    # passes the same string as a literal, because the suite reads the
+    # invocation's arguments off the template;
+    # `test_autoscaling.py::test_the_render_check_names_the_group_the_values_file_records`
+    # is the gate that keeps the two one.
     apiVersion: keda.sh/v1alpha1
+  # At least 1 by the schema (no scale to zero). The render refuses below 2
+  # while KEDA is on (D55).
   minReplicas: 2
-  # At least two, always (D55) — the floor is a correctness property, not a
-  # tuning knob: one replica makes a class of defect unreachable.
-  maxReplicas: 6
-  # Calls per second per replica before adding one.
-  threshold: "10"
-  prometheusAddress: http://prometheus-server.observability.svc.cluster.local
+  maxReplicas: 4
+  # Add a replica while the oldest ready job is older than this, in seconds.
+  targetOldestReadyAgeSeconds: 30
+  # `prometheusServerAddress`, the Prometheus that scrapes `queue-db`, has NO
+  # DEFAULT and is deliberately absent here: schema-`required`, and the
+  # deployment states it (#1025, #855). `chart/ci/values.yaml` states one for
+  # the offline renders.
 
 # HOW LONG THIS POD STAYS ROUTABLE AFTER DELETION BEGINS (ledger 690). Kubelet
 # runs this sleep BEFORE it sends SIGTERM, so it buys the EndpointSlice removal

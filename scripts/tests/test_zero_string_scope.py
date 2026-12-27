@@ -16,6 +16,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from declared_api_versions import declared_api_versions
+
 REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "chart"
 CI_VALUES = CHART / "ci" / "values.yaml"
@@ -37,6 +39,10 @@ def helm(*arguments: str) -> subprocess.CompletedProcess[str]:
     binary = shutil.which("helm")
     # NOT A SKIP (ADR-0650): a pass reported without helm is a pass nobody earned.
     assert binary, "helm is not on PATH; install it rather than skipping"
+    # THE DECLARED OPERATOR GROUPS ON EVERY RENDER (ADR-0806), as the shared
+    # gates pass them: KEDA is on at this chart's defaults (QU6).
+    if arguments and arguments[0] == "template":
+        arguments = (*arguments, *declared_api_versions(Path(arguments[2])))
     return subprocess.run([binary, *arguments], capture_output=True, text=True)
 
 
@@ -70,33 +76,37 @@ def pod_spec(stdout: str) -> dict:
 def lifecycles(stdout: str) -> list:
     return [c.get("lifecycle") for c in pod_spec(stdout)["containers"]]
 
-DIGIT_OK = []
-PORT = 'writeDb.port'
+PORT = 'queue.port'
+
+
+# THERE IS NO `replicaCount` (QU6): `autoscaling.minReplicas` is the replica count in
+# both modes and is refused below 1, so no numeric knob of this chart accepts zero any
+# more. The cases below keep the carve-out's SCOPE pinned with the replica count: a
+# zero string there meets the minimum, never the carve-out's own refusal.
+KEDA_OFF = ("--set", "autoscaling.keda.enabled=false")
 
 
 @pytest.mark.parametrize("flag", ["--set-string", "--set"])
-def test_zero_string_replica_count_still_renders_zero_replicas(flag):
-    result = template(flag, "replicaCount=0")
-    assert result.returncode == 0, result.stderr
-    assert "replicas: 0\n" in result.stdout
+def test_zero_string_replica_count_keeps_the_minimum_refusal(flag):
+    result = template(*KEDA_OFF, flag, "autoscaling.minReplicas=0")
+    assert result.returncode != 0, result.stdout
+    # The number 0 meets the schema's `minimum`, the string "0" the render
+    # check's; each names the key, as a dotted path or a JSON pointer.
+    assert "autoscaling.minReplicas" in combined(result) or "/autoscaling/minReplicas" in combined(result)
+    assert "guard treats as set" not in combined(result)
 
 
-def test_values_file_zero_string_replica_count_still_renders_zero_replicas(tmp_path):
-    result = render_file({"replicaCount": "0"}, tmp_path)
-    assert result.returncode == 0, result.stderr
-    assert "replicas: 0\n" in result.stdout
+def test_values_file_zero_string_replica_count_keeps_the_minimum_refusal(tmp_path):
+    result = render_file({"autoscaling": {"keda": {"enabled": False}, "minReplicas": "0"}}, tmp_path)
+    assert result.returncode != 0, result.stdout
+    assert "at least 1" in combined(result)
+    assert "guard treats as set" not in combined(result)
 
 
 def test_other_digit_string_replica_count_still_renders_its_value():
-    result = template("--set-string", "replicaCount=3")
+    result = template(*KEDA_OFF, "--set-string", "autoscaling.minReplicas=3")
     assert result.returncode == 0, result.stderr
     assert "replicas: 3\n" in result.stdout
-
-
-@pytest.mark.parametrize("key", DIGIT_OK or ["replicaCount"])
-def test_other_numeric_knob_still_accepts_the_zero_string(key):
-    result = template("--set-string", f"{key}=0")
-    assert result.returncode == 0, combined(result)
 
 
 @pytest.mark.parametrize("flag", ["--set-string", "--set"])

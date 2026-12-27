@@ -1,4 +1,4 @@
-//! The chart's `writeDb.requestTimeoutSeconds` is bounded by the dial this
+//! The chart's `queue.requestTimeoutSeconds` is bounded by the dial this
 //! binary pins, and this is where that bound stops being a comment (ADR-0925
 //! Q-C1, ledger 1490).
 //!
@@ -25,13 +25,13 @@ fn read(relative: &str) -> String {
 fn schema_property() -> Value {
     let schema: Value = serde_json::from_str(&read("chart/values.schema.json"))
         .expect("chart/values.schema.json must be valid JSON");
-    let block = &schema["properties"]["writeDb"];
-    assert!(block.is_object(), "the schema has no `writeDb` block");
+    let block = &schema["properties"]["queue"];
+    assert!(block.is_object(), "the schema has no `queue` block");
     assert!(
         block["required"]
             .as_array()
             .is_some_and(|r| r.iter().any(|k| k == "requestTimeoutSeconds")),
-        "`writeDb.requestTimeoutSeconds` must be `required`: the binary has no default (ADR-0569)"
+        "`queue.requestTimeoutSeconds` must be `required`: the binary has no default (ADR-0569)"
     );
     block["properties"]["requestTimeoutSeconds"].clone()
 }
@@ -63,14 +63,14 @@ fn the_schema_bounds_are_the_dial_bounds() {
     );
 }
 
-/// The default is stated in `chart/values.yaml`, inside the `writeDb:` block.
+/// The default is stated in `chart/values.yaml`, inside the `queue:` block.
 fn values_default() -> u64 {
     let values = read("chart/values.yaml");
     let mut in_block = false;
     let mut found = Vec::new();
     for line in values.lines() {
         if !line.starts_with(' ') && !line.starts_with('#') && !line.is_empty() {
-            in_block = line.starts_with("writeDb:");
+            in_block = line.starts_with("queue:");
         }
         if in_block {
             if let Some(rest) = line.strip_prefix("  requestTimeoutSeconds:") {
@@ -87,7 +87,7 @@ fn values_default() -> u64 {
     assert_eq!(
         found.len(),
         1,
-        "expected one `writeDb.requestTimeoutSeconds`, got {found:?}"
+        "expected one `queue.requestTimeoutSeconds`, got {found:?}"
     );
     found[0]
         .parse()
@@ -95,7 +95,7 @@ fn values_default() -> u64 {
 }
 
 /// ADR-1006: the timeout chain shrinks inward, so this hop's default is 14 —
-/// below the gateway's 16 for its hop to write, above write-db's 12 s pool
+/// below the gateway's 16 for its hop to write, above queue's 12 s pool
 /// acquire, and exactly dial's floor. Neither neighbour's value is visible from
 /// this repository; the parent chart (`yadgarhq/yadgar`) is where a cross-chart
 /// check can compare them (ledger 1524).
@@ -125,15 +125,15 @@ fn the_chart_default_is_14_and_inside_the_bounds() {
 fn the_deployment_renders_the_variable_from_the_chart_key() {
     let deployment = read("chart/templates/deployment.yaml");
     let at = deployment
-        .find("- name: WRITE_DB_REQUEST_TIMEOUT_SECONDS")
-        .expect("deployment.yaml must render WRITE_DB_REQUEST_TIMEOUT_SECONDS");
+        .find("- name: QUEUE_REQUEST_TIMEOUT_SECONDS")
+        .expect("deployment.yaml must render QUEUE_REQUEST_TIMEOUT_SECONDS");
     let next: String = deployment[at..]
         .lines()
         .take(2)
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        next.contains(".Values.writeDb.requestTimeoutSeconds"),
-        "WRITE_DB_REQUEST_TIMEOUT_SECONDS is not rendered from `writeDb.requestTimeoutSeconds`: {next}"
+        next.contains(".Values.queue.requestTimeoutSeconds"),
+        "QUEUE_REQUEST_TIMEOUT_SECONDS is not rendered from `queue.requestTimeoutSeconds`: {next}"
     );
 }

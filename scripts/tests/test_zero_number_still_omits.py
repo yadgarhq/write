@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from declared_api_versions import declared_api_versions
+
 REPO = Path(__file__).resolve().parents[2]
 CHART = REPO / "chart"
 CI_VALUES = CHART / "ci" / "values.yaml"
@@ -39,6 +41,10 @@ def helm(*arguments: str) -> subprocess.CompletedProcess[str]:
     binary = shutil.which("helm")
     # NOT A SKIP (ADR-0650): a pass reported without helm is a pass nobody earned.
     assert binary, "helm is not on PATH; install it rather than skipping"
+    # THE DECLARED OPERATOR GROUPS ON EVERY RENDER (ADR-0806), as the shared
+    # gates pass them: KEDA is on at this chart's defaults (QU6).
+    if arguments and arguments[0] == "template":
+        arguments = (*arguments, *declared_api_versions(Path(arguments[2])))
     return subprocess.run([binary, *arguments], capture_output=True, text=True)
 
 

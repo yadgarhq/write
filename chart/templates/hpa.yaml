@@ -1,0 +1,23 @@
+{{- /*
+THE HPA THIS CHART SHIPS WHEN KEDA IS OFF. ADR-0483: "Every module chart ships an
+HPA and a PDB". With `autoscaling.keda.enabled` false nothing scales on the
+backlog, so the HPA holds `autoscaling.minReplicas` exactly (min = max), and the
+Deployment renders the same count (`templates/deployment.yaml`). With KEDA on,
+KEDA creates the HPA from the ScaledObject and this file renders nothing.
+
+The `kindIs "map"` arms keep a non-map `autoscaling` or `autoscaling.keda` from
+raising here before render-checks.yaml's named refusal runs (ADR-0850).
+*/}}
+{{- if and (kindIs "map" .Values.autoscaling) (kindIs "map" .Values.autoscaling.keda) (kindIs "bool" .Values.autoscaling.keda.enabled) (not .Values.autoscaling.keda.enabled) }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Chart.Name }}
+spec:
+  # FLOW STYLE ON PURPOSE: the shared `chart-baseline` gate finds the chart's pod
+  # spec by the one template with a `kind: Deployment` line, and a block-style
+  # target here would read as a second Deployment.
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ .Chart.Name }}}
+  minReplicas: {{ .Values.autoscaling.minReplicas | int64 }}
+  maxReplicas: {{ .Values.autoscaling.minReplicas | int64 }}
+{{- end }}

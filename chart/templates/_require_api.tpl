@@ -34,13 +34,15 @@ leaves the ScaledObject sitting there unreconciled while the Deployment beside i
 keeps whatever replica count it was applied with. The controller half is the
 preflight Job `yadgarhq/platform` carries, and this chart does not carry one.
 
-IT MAY ONLY EVER BE CALLED FROM BEHIND A DEFAULT-FALSE TOGGLE. `Has` is false for
-every API group outside helm's built-in list whenever there is no cluster and no
-`--api-versions`, so a check reachable at a chart's defaults refuses every offline
-render — `helm lint --strict`, the shared `helm lint and render` hook, and every bare
-`helm template` in the estate's suites. `autoscaling.enabled` defaults false, which
-is what makes this legal here. `gateway.enabled` is the one toggle in this estate
-that is true by default, and that is why no check sits behind it.
+A CHECK REACHABLE AT THE CHART'S DEFAULTS NEEDS A DECLARATION (ADR-0806). `Has` is
+false for every API group outside helm's built-in list whenever there is no cluster and
+no `--api-versions`, so a check reachable at a chart's defaults refuses a bare offline
+render. This chart's `autoscaling.keda.enabled` defaults TRUE (plans/the-queue-module.md,
+QU6: KEDA is the scaling mechanism, ADR-1702 QQ7), so the group is declared in
+`chart/ci/api-versions.txt`, which every shared gate that renders this chart offline
+reads (`helm-lint`, `d80_portability.py`, `service_immutable.py`, `trivy_gate.py`). A
+bare `helm template` with no `--api-versions` refuses here and names the flag, which is
+the intent: the target has to have KEDA, or the toggle has to be off.
 
 CALL IT WITH A DICT:
 
@@ -48,7 +50,7 @@ CALL IT WITH A DICT:
         "context"    $
         "apiVersion" "keda.sh/v1alpha1"
         "operator"   "KEDA"
-        "toggle"     "autoscaling.enabled") }}
+        "toggle"     "autoscaling.keda.enabled") }}
 */}}
 {{- define "write.require-api" -}}
 {{- $context := .context -}}

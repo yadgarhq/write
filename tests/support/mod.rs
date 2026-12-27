@@ -68,21 +68,36 @@ exec "$2""#;
 /// deployment, with loopback addresses.
 ///
 /// Port 0 on both listeners, because the cases in a target run in parallel.
-/// `WRITE_DB_HOST` is an address rather than a name, so no case depends on DNS:
+/// `QUEUE_HOST` is an address rather than a name, so no case depends on DNS:
 /// the dial is lazy (ADR-0532), so nothing needs to answer on it. Both
 /// `*_TLS_ENABLED` are stated as `"0"` rather than left absent.
 pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("WRITE_DB_HOST", "127.0.0.1"),
-        ("WRITE_DB_PORT", "50051"),
+        ("QUEUE_HOST", "127.0.0.1"),
+        ("QUEUE_PORT", "50051"),
         ("LISTEN", "127.0.0.1:0"),
         ("METRICS_LISTEN", "127.0.0.1:0"),
         ("LISTEN_TLS_ENABLED", "0"),
         // REQUIRED with no default (ADR-0854, B-U5), at `off` exactly as
         // `chart/ci/values.yaml` states it.
         ("LISTEN_TLS_CLIENT_AUTH", "off"),
-        ("WRITE_DB_TLS_ENABLED", "0"),
-        ("WRITE_DB_REQUEST_TIMEOUT_SECONDS", "14"),
+        ("QUEUE_TLS_ENABLED", "0"),
+        ("QUEUE_REQUEST_TIMEOUT_SECONDS", "14"),
+        // THE DRAIN AND ITS SINKS (QU6), at the values `chart/values.yaml`
+        // ships. The sinks are addresses too, and nothing answers on them:
+        // the dial is lazy, and the drain retries a refused claim.
+        ("DRAIN_POLL_MILLISECONDS", "500"),
+        ("DRAIN_BATCH", "20"),
+        ("DRAIN_LEASE_SECONDS", "120"),
+        ("DRAIN_MAX_ATTEMPTS", "20"),
+        ("DRAIN_BACKOFF_BASE_SECONDS", "30"),
+        ("DRAIN_BACKOFF_MAX_SECONDS", "3600"),
+        ("SINKS_MEMORY_HOST", "127.0.0.1"),
+        ("SINKS_MEMORY_PORT", "50053"),
+        ("SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS", "14"),
+        ("SINKS_WIKI_HOST", "127.0.0.1"),
+        ("SINKS_WIKI_PORT", "50054"),
+        ("SINKS_WIKI_REQUEST_TIMEOUT_SECONDS", "14"),
         // THE LISTENER'S PROTOCOL LIMITS (ADR-1006): required, no compiled-in
         // default, at the `server.limits` defaults `chart/values.yaml` ships.
         // Without them every case here would be a refused boot.

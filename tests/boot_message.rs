@@ -92,11 +92,11 @@ fn an_absent_client_auth_is_refused_naming_the_variable_and_the_chart_key() {
 #[test]
 fn an_unparsable_db_port_names_the_variable() {
     let mut vars = cleartext_env();
-    vars.retain(|(k, _)| *k != "WRITE_DB_PORT");
-    vars.push(("WRITE_DB_PORT", "abc"));
+    vars.retain(|(k, _)| *k != "QUEUE_PORT");
+    vars.push(("QUEUE_PORT", "abc"));
     let line = refusal_without_mounts(&vars);
     assert!(
-        line.contains("WRITE_DB_PORT is not a port number"),
+        line.contains("QUEUE_PORT is not a port number"),
         "the refusal must name the variable: {line}"
     );
 }
@@ -177,24 +177,24 @@ fn a_bind_failure_names_the_listen_address() {
     );
 }
 
-/// ADR-0925 Q-C1: `WRITE_DB_REQUEST_TIMEOUT_SECONDS` has no compiled-in default, so
+/// ADR-0925 Q-C1: `QUEUE_REQUEST_TIMEOUT_SECONDS` has no compiled-in default, so
 /// each of these four values refuses the boot, naming the variable AND the
 /// chart key that renders it. Read before `shared.yaml`, so no mount namespace.
 #[test]
 fn a_missing_or_out_of_range_request_timeout_names_the_variable_and_the_chart_key() {
     for bad in [None, Some("0"), Some("13"), Some("60")] {
         let mut vars = cleartext_env();
-        vars.retain(|(k, _)| *k != "WRITE_DB_REQUEST_TIMEOUT_SECONDS");
+        vars.retain(|(k, _)| *k != "QUEUE_REQUEST_TIMEOUT_SECONDS");
         if let Some(value) = bad {
-            vars.push(("WRITE_DB_REQUEST_TIMEOUT_SECONDS", value));
+            vars.push(("QUEUE_REQUEST_TIMEOUT_SECONDS", value));
         }
         let line = refusal_without_mounts(&vars);
         assert!(
-            line.contains("WRITE_DB_REQUEST_TIMEOUT_SECONDS"),
+            line.contains("QUEUE_REQUEST_TIMEOUT_SECONDS"),
             "{bad:?}: the refusal must name the variable: {line}"
         );
         assert!(
-            line.contains("writeDb.requestTimeoutSeconds"),
+            line.contains("queue.requestTimeoutSeconds"),
             "{bad:?}: the refusal must name the chart key: {line}"
         );
     }

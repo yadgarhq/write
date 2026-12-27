@@ -18,11 +18,11 @@
 # Everything else that reaches these pods is dropped.
 #
 # THIS IS ONE OF SIX COPIES OF ONE TEMPLATE. The canonical copy is held in
-# `yadgarhq/iam`; `iam-db`, `write`, `write-db`, `project` and `project-db` each
+# `yadgarhq/iam`; `iam-db`, `write`, `queue`, `project` and `project-db` each
 # carry their own, differing only in the port and the default client list;
 # the comments here are the shared reasoning and are not re-derived per chart.
 #
-# WHY THIS DEFAULTS OFF, AND IT IS NOT THE REASON `autoscaling.enabled` IS OFF.
+# WHY THIS DEFAULTS OFF, AND IT IS NOT THE REASON `autoscaling.keda.enabled` IS OFF.
 # That default exists because KEDA's CRD may be absent and the chart would then
 # not install at all. A NetworkPolicy is core API and installs everywhere, so
 # that arm of D80 does not reach it; D80's fail-closed rule, read alone, argues
@@ -40,7 +40,7 @@
 #
 # NO EGRESS RULE, AND `policyTypes` IS WRITTEN OUT. Module egress policies are
 # declined: nothing here constrains this pod's own outbound traffic to
-# write-db or kube-dns. `policyTypes: [Ingress]` is stated rather than inferred
+# queue or kube-dns. `policyTypes: [Ingress]` is stated rather than inferred
 # because an omitted `policyTypes` derives the type set from which rule blocks
 # happen to be present — behaviour that changes when somebody adds a block, and
 # exactly the kind of implicit rule that makes a policy hard to reason about a

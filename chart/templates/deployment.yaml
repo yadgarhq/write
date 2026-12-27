@@ -5,20 +5,19 @@ metadata:
   labels:
     app: {{ .Chart.Name }}
 spec:
-  {{- if not .Values.autoscaling.enabled }}
+  {{- if and (kindIs "map" .Values.autoscaling) (kindIs "map" .Values.autoscaling.keda) (not .Values.autoscaling.keda.enabled) }}
   # OMITTED ENTIRELY WHEN KEDA OWNS THE COUNT, and that guard is the whole point
   # of the condition. KEDA drives a ScaledObject through an HPA, which writes
   # `spec.replicas` on this Deployment; Argo runs with `selfHeal: true` and no
   # `ignoreDifferences` for this field, so a rendered `replicas:` is a value Argo
   # keeps restoring and the autoscaler keeps overwriting. That is not a snap on
   # each upgrade — it is a CONTINUOUS revert loop, in which a scale-up is undone
-  # within a sync interval and the load that caused it is served by
-  # `replicaCount` pods.
+  # within a sync interval.
   #
-  # Rendering nothing hands the field to the HPA, which is what `minReplicas`
-  # exists to floor. `replicaCount` still applies to every deployment that has
-  # not enabled autoscaling, which is the chart's own default (D80).
-  replicas: {{ .Values.replicaCount | int64 }}
+  # WITH KEDA OFF THE CHART'S OWN HPA HOLDS `autoscaling.minReplicas` EXACTLY
+  # (`templates/hpa.yaml`), so the count rendered here is the same number and
+  # the two never disagree. There is no `replicaCount` (QU6).
+  replicas: {{ .Values.autoscaling.minReplicas | int64 }}
   {{- end }}
   {{- with .Values.rollingUpdate }}
   # THE ROLL'S SHAPE, WRITTEN OUT BECAUSE THE DEFAULT IS COUNT-DEPENDENT
@@ -28,13 +27,13 @@ spec:
   # rounding `maxUnavailable` down and `maxSurge` up.
   #
   # AT THIS CHART'S OWN DEFAULT THIS CHANGES NOTHING, and the diff must not be
-  # read as if it did. 25% of `replicaCount: 2` is 0.5, which is already 0 down
+  # read as if it did. 25% of 2 replicas is 0.5, which is already 0 down
   # and 1 up. Checked against the live objects rather than assumed: every yadgar
   # Deployment in the reference cluster stores `25%`/`25%` today and therefore
   # already rolls at 0/1.
   #
   # WHAT IT CHANGES IS THAT THE GUARANTEE SURVIVES A COUNT CHANGE. `autoscaling`
-  # hands the count to KEDA up to `maxReplicas`, and at 6 that same 25% resolves
+  # hands the count to KEDA up to `maxReplicas`, and at 4 that same 25% resolves
   # to `maxUnavailable: 1` — a roll under load then runs a replica short,
   # silently, because nobody ever wrote a number. This is ledger 606's argument
   # about `failureThreshold` applied to the other inherited default in this
@@ -74,7 +73,7 @@ spec:
       # cannot be granted a permission without granting it to all of them.
       serviceAccountName: {{ .Chart.Name }}
       # NO SERVICE ACCOUNT TOKEN IN THIS POD. This binary calls no Kubernetes
-      # API: it serves gRPC, dials `write-db`, and reads its configuration from
+      # API: it serves gRPC, dials `queue`, and reads its configuration from
       # environment variables and mounted files. Mounting a token it does not
       # use hands a credential to anything that reaches the filesystem.
       #
@@ -189,16 +188,45 @@ spec:
             - name: grpc
               containerPort: 50052
           env:
-            - name: WRITE_DB_HOST
-              value: {{ .Values.writeDb.host | quote }}
-            - name: WRITE_DB_PORT
-              value: {{ .Values.writeDb.port | int64 | quote }}
+            - name: QUEUE_HOST
+              value: {{ .Values.queue.host | quote }}
+            - name: QUEUE_PORT
+              value: {{ .Values.queue.port | int64 | quote }}
             # NO COMPILED-IN DEFAULT (ADR-0569, ADR-0925 Q-C1): the binary refuses
-            # an unset value, so this renders from `writeDb.requestTimeoutSeconds`
+            # an unset value, so this renders from `queue.requestTimeoutSeconds`
             # unconditionally. Bounded 14..=59 in `values.schema.json`; default 14
             # (ADR-1006: below the gateway's 16 for this hop).
-            - name: WRITE_DB_REQUEST_TIMEOUT_SECONDS
-              value: {{ .Values.writeDb.requestTimeoutSeconds | quote }}
+            - name: QUEUE_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.queue.requestTimeoutSeconds | quote }}
+            # THE DRAIN AND ITS SINKS (QU6), from `drain.*` and `sinks.*`. No
+            # compiled-in default (ADR-0569): every key is schema-`required`,
+            # rendered unconditionally, and the binary refuses an absent one or
+            # one outside the range the proto bounds. `| int64` so a large
+            # number never renders in float notation.
+            - name: DRAIN_POLL_MILLISECONDS
+              value: {{ .Values.drain.pollMilliseconds | int64 | quote }}
+            - name: DRAIN_BATCH
+              value: {{ .Values.drain.batch | int64 | quote }}
+            - name: DRAIN_LEASE_SECONDS
+              value: {{ .Values.drain.leaseSeconds | int64 | quote }}
+            - name: DRAIN_MAX_ATTEMPTS
+              value: {{ .Values.drain.maxAttempts | int64 | quote }}
+            - name: DRAIN_BACKOFF_BASE_SECONDS
+              value: {{ .Values.drain.backoffBaseSeconds | int64 | quote }}
+            - name: DRAIN_BACKOFF_MAX_SECONDS
+              value: {{ .Values.drain.backoffMaxSeconds | int64 | quote }}
+            - name: SINKS_MEMORY_HOST
+              value: {{ .Values.sinks.memory.host | quote }}
+            - name: SINKS_MEMORY_PORT
+              value: {{ .Values.sinks.memory.port | int64 | quote }}
+            - name: SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.sinks.memory.requestTimeoutSeconds | int64 | quote }}
+            - name: SINKS_WIKI_HOST
+              value: {{ .Values.sinks.wiki.host | quote }}
+            - name: SINKS_WIKI_PORT
+              value: {{ .Values.sinks.wiki.port | int64 | quote }}
+            - name: SINKS_WIKI_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.sinks.wiki.requestTimeoutSeconds | int64 | quote }}
             # STATED HERE BECAUSE THE BINARY NO LONGER CARRIES A DEFAULT
             # (ADR-0569). Both used to fall back to a compiled-in value when
             # unset; that fallback is gone, so a value it renders nowhere is a
@@ -226,62 +254,62 @@ spec:
               value: {{ $limits.maxHeaderListBytes | int64 | quote }}
             - name: LISTEN_MAX_CONNECTION_AGE_SECS
               value: {{ $limits.maxConnectionAgeSeconds | int64 | quote }}
-            # THE HOP TO write-db, which LISTEN_TLS_ENABLED below says nothing
+            # THE HOP TO queue, which LISTEN_TLS_ENABLED below says nothing
             # about: that one describes this pod's own listener.
             #
-            # RENDERED UNCONDITIONALLY, NEVER BEHIND `writeDb.tls.enabled`
+            # RENDERED UNCONDITIONALLY, NEVER BEHIND `queue.tls.enabled`
             # (ADR-0845, C-SVb). The binary refuses to boot when
-            # WRITE_DB_TLS_ENABLED is absent or empty rather than defaulting to
+            # QUEUE_TLS_ENABLED is absent or empty rather than defaulting to
             # cleartext, so a chart that withheld this variable under an `if`
             # would leave every deployment that has not cut over refusing to
             # boot instead of dialling cleartext as before.
             # `templates/render-checks.yaml` (K-1) is this value's named
             # refusal; the `kindIs "map"` guard here only keeps a malformed
-            # `writeDb.tls` from raising a bare Go template error before that
+            # `queue.tls` from raising a bare Go template error before that
             # refusal is reached.
-            - name: WRITE_DB_TLS_ENABLED
-              value: {{ ternary "1" "0" (and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled) | quote }}
-            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled }}
+            - name: QUEUE_TLS_ENABLED
+              value: {{ ternary "1" "0" (and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled) | quote }}
+            {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled }}
             # A PATH, never an issuer-specific resource (D80). cert-manager
             # writes this file in the reference deployment and a hand-assembled
             # Secret writes it anywhere else; neither the chart nor the binary
             # can tell the difference, which is the point.
-            - name: WRITE_DB_TLS_CA_FILE
-              value: /var/run/config/write-db-ca/ca.pem
+            - name: QUEUE_TLS_CA_FILE
+              value: /var/run/config/queue-ca/ca.pem
             {{- end }}
-            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled .Values.writeDb.tls.clientCertSecret }}
+            {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled .Values.queue.tls.clientCertSecret }}
             # WHO THIS SERVICE SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516),
             # and a THIRD direction beside the two others in this file.
-            # LISTEN_TLS_* is what write serves; WRITE_DB_TLS_CA_FILE is how write
-            # verifies write-db; these two are what write PRESENTS so write-db can
+            # LISTEN_TLS_* is what write serves; QUEUE_TLS_CA_FILE is how write
+            # verifies queue; these two are what write PRESENTS so queue can
             # authenticate the caller.
             #
             # RENDERED ONLY WHEN A SECRET IS NAMED, and
-            # `writeDb.tls.clientCertSecret` is EMPTY by default. So turning
-            # `writeDb.tls.enabled` on encrypts the hop and presents no identity,
+            # `queue.tls.clientCertSecret` is EMPTY by default. So turning
+            # `queue.tls.enabled` on encrypts the hop and presents no identity,
             # exactly as before; naming the Secret is a second, separately
             # revertible lever. The binary refuses one path without the other, so
             # the two are rendered together or not at all.
             #
             # PATHS, never an issuer-specific resource (D80), for the reason
-            # given on WRITE_DB_TLS_CA_FILE above.
-            - name: WRITE_DB_TLS_CLIENT_CERT_FILE
+            # given on QUEUE_TLS_CA_FILE above.
+            - name: QUEUE_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
-            - name: WRITE_DB_TLS_CLIENT_KEY_FILE
+            - name: QUEUE_TLS_CLIENT_KEY_FILE
               value: /var/run/secrets/client-cert/client.key
             {{- end }}
-            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.domain }}
+            {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.domain }}
             # Only when the certificate names something other than the Service.
-            # Unset means "verify against writeDb.host", which is what makes a
+            # Unset means "verify against queue.host", which is what makes a
             # certificate issued for the Service name work while the balancer
             # dials pod addresses.
-            - name: WRITE_DB_TLS_DOMAIN
-              value: {{ .Values.writeDb.tls.domain | quote }}
+            - name: QUEUE_TLS_DOMAIN
+              value: {{ .Values.queue.tls.domain | quote }}
             {{- end }}
             # THE OTHER DIRECTION: what a caller reaching THIS service gets.
             #
             # RENDERED UNCONDITIONALLY, NEVER BEHIND `tls.enabled` (ADR-0845,
-            # C-SVb), for the same reason as WRITE_DB_TLS_ENABLED above: the
+            # C-SVb), for the same reason as QUEUE_TLS_ENABLED above: the
             # binary refuses absence rather than defaulting to cleartext, so
             # withholding this under an `if` would leave every deployment that
             # has not cut over refusing to boot. `templates/render-checks.yaml`
@@ -330,7 +358,7 @@ spec:
             - name: LISTEN_TLS_CLIENT_CA_FILE
               value: /var/run/config/client-ca/ca.crt
             {{- end }}
-          # This service does NOT wait for write-db before listening, so the port
+          # This service does NOT wait for queue before listening, so the port
           # opening means "process up", not "dependency healthy" — deliberately.
           # Blocking startup on a -db that is still migrating would turn one
           # module's slow boot into a cascading outage, and a pod stuck in
@@ -424,7 +452,7 @@ spec:
             # defect this stanza exists to stop repeating.
             #
             # WHY NOT TIGHTER, AND WHY NOT LOOSER. `failureThreshold: 1` lets one
-            # dropped SYN withdraw a healthy pod, and against `replicaCount: 2`
+            # dropped SYN withdraw a healthy pod, and against 2 replicas
             # that is half this service for the length of a transient. Note it
             # would be a WITHDRAWAL, not an eviction: a PodDisruptionBudget
             # governs the Eviction API and cannot act on a readiness-driven
@@ -496,21 +524,21 @@ spec:
             - name: config-shared
               mountPath: /etc/yadgar/config/shared
               readOnly: true
-            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled }}
+            {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled }}
             # A DIRECTORY MOUNT, never subPath. A subPath mount is a one-time
             # copy that kubelet never refreshes, so the bundle would freeze at
             # whatever it was when the pod started and a rotated authority would
             # never reach this process.
-            - name: write-db-ca
-              mountPath: /var/run/config/write-db-ca
+            - name: queue-ca
+              mountPath: /var/run/config/queue-ca
               readOnly: true
             {{- end }}
-            {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled .Values.writeDb.tls.clientCertSecret }}
+            {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled .Values.queue.tls.clientCertSecret }}
             # A DIRECTORY MOUNT, never subPath — and here the rule is at its most
             # expensive to break. A subPath mount is a one-time copy kubelet
             # never refreshes, so a renewed CLIENT certificate would never reach
             # this process; ADR-0516 makes that an expired leaf that STOPS the
-            # hop to write-db rather than one that merely weakens it. The rotation
+            # hop to queue rather than one that merely weakens it. The rotation
             # watcher only works because this is a directory.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -538,15 +566,15 @@ spec:
         - name: config-shared
           configMap:
             name: shared
-        {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled }}
-        - name: write-db-ca
+        {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled }}
+        - name: queue-ca
           secret:
-            secretName: {{ required "writeDb.tls.caSecret holds the CA bundle write-db is verified against and must be set whenever writeDb.tls.enabled is; see the chart's values.yaml" .Values.writeDb.tls.caSecret }}
+            secretName: {{ required "queue.tls.caSecret holds the CA bundle queue is verified against and must be set whenever queue.tls.enabled is; see the chart's values.yaml" .Values.queue.tls.caSecret }}
             # OPTIONAL, and that is not laxity — it is which error the operator
             # gets. A required mount that cannot be satisfied leaves the pod in
             # ContainerCreating with a FailedMount event about a volume. An
             # optional one mounts an empty directory, the binary finds no file
-            # at WRITE_DB_TLS_CA_FILE, and it exits at boot naming THAT PATH and
+            # at QUEUE_TLS_CA_FILE, and it exits at boot naming THAT PATH and
             # saying that TLS was asked for so cleartext is not the answer.
             # Neither starts; only one of them explains itself. There is no
             # third outcome in which this pod serves traffic over an
@@ -556,34 +584,34 @@ spec:
             # holds a PRIVATE KEY, and this pod has no business being able to
             # read it. Selecting a single key is what keeps it out, and it is
             # also what renames whatever the issuer called it to the `ca.pem`
-            # that WRITE_DB_TLS_CA_FILE names.
+            # that QUEUE_TLS_CA_FILE names.
             items:
-              - key: {{ required "writeDb.tls.caSecretKey names the key inside writeDb.tls.caSecret that holds the CA bundle and must be set whenever writeDb.tls.enabled is; see the chart's values.yaml" .Values.writeDb.tls.caSecretKey | quote }}
+              - key: {{ required "queue.tls.caSecretKey names the key inside queue.tls.caSecret that holds the CA bundle and must be set whenever queue.tls.enabled is; see the chart's values.yaml" .Values.queue.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
-        {{- if and (kindIs "map" .Values.writeDb.tls) .Values.writeDb.tls.enabled .Values.writeDb.tls.clientCertSecret }}
+        {{- if and (kindIs "map" .Values.queue.tls) .Values.queue.tls.enabled .Values.queue.tls.clientCertSecret }}
         - name: client-cert
           secret:
-            secretName: {{ .Values.writeDb.tls.clientCertSecret }}
+            secretName: {{ .Values.queue.tls.clientCertSecret }}
             # OPTIONAL, and it means the same thing it means on the CA above: the
             # process MUST NOT START without a usable identity once one has been
             # asked for, and optional is simply which error says so. A required
             # mount that cannot be satisfied leaves the pod in ContainerCreating
             # with a FailedMount event about a volume; an optional one mounts an
             # empty directory, the binary finds no file at
-            # WRITE_DB_TLS_CLIENT_CERT_FILE, and `yadgar_dial::connect_tls`
+            # QUEUE_TLS_CLIENT_CERT_FILE, and `yadgar_dial::connect_tls`
             # refuses naming THAT PATH. Neither starts; only one explains itself.
-            # There is no third outcome in which this pod dials write-db without
+            # There is no third outcome in which this pod dials queue without
             # the identity it was told to present.
             optional: true
             # BOTH KEYS, because a certificate cannot be presented without the
             # key that proves it. This is this pod's OWN key, which is what makes
             # it different from the CA mount above — that one selects a single
-            # key precisely to keep write-db's private key out of this pod.
+            # key precisely to keep queue's private key out of this pod.
             items:
-              - key: {{ required "writeDb.tls.clientCertSecretKey names the key inside writeDb.tls.clientCertSecret that holds the client certificate and must be set whenever writeDb.tls.clientCertSecret is; see the chart's values.yaml" .Values.writeDb.tls.clientCertSecretKey | quote }}
+              - key: {{ required "queue.tls.clientCertSecretKey names the key inside queue.tls.clientCertSecret that holds the client certificate and must be set whenever queue.tls.clientCertSecret is; see the chart's values.yaml" .Values.queue.tls.clientCertSecretKey | quote }}
                 path: client.crt
-              - key: {{ required "writeDb.tls.clientKeySecretKey names the key inside writeDb.tls.clientCertSecret that holds the client private key and must be set whenever writeDb.tls.clientCertSecret is; see the chart's values.yaml" .Values.writeDb.tls.clientKeySecretKey | quote }}
+              - key: {{ required "queue.tls.clientKeySecretKey names the key inside queue.tls.clientCertSecret that holds the client private key and must be set whenever queue.tls.clientCertSecret is; see the chart's values.yaml" .Values.queue.tls.clientKeySecretKey | quote }}
                 path: client.key
         {{- end }}
         {{- if and (kindIs "map" .Values.tls) .Values.tls.enabled }}
@@ -614,7 +642,7 @@ spec:
         # `optional` or `required` (B-U5, ADR-0854), read from
         # LISTEN_TLS_CLIENT_CA_FILE. A PATH, never a PEM (D80).
         #
-        # NOT `optional: true`, unlike `serving-cert` and `write-db-ca` above —
+        # NOT `optional: true`, unlike `serving-cert` and `queue-ca` above —
         # and deliberately so (coordinator convention). Those two are
         # rendered whenever their PARENT toggle is on, so an adopter who
         # turned TLS on before issuing the certificate meets an expected,

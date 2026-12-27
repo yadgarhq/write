@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.100.1"
 license = "Apache-2.0"
-description = "The write module's logic service: business rules, no store."
+description = "The write module: drains queued writes from queue into each sink module. No store, no public RPC."
 
 [dependencies]
 # NO sqlx, NO yadgar-store, and that absence is the design (D4). A logic service
@@ -52,6 +52,14 @@ yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v
 # is that anything every service needs is implemented once.
 yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.0" }
 yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.0", features = ["grpc"] }
+# The generated QueueService and WriteSinkService clients (build.rs), as queue
+# generates its pair. The servers are generated too: the test stubs serve them.
+tonic-prost = "0.14"
+prost = "0.14"
+prost-types = "0.14"
+# `yadgar_write_misconfigured_total` (plan, Classification). The facade only:
+# yadgar-telemetry installs the Prometheus exporter at boot.
+metrics = "0.25"
 tokio = { version = "1", features = [
   "macros",
   "rt-multi-thread",
@@ -64,6 +72,9 @@ thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
+[build-dependencies]
+tonic-prost-build = "0.14"
+
 [dev-dependencies]
 tokio = { version = "1", features = [
   "macros",
@@ -73,14 +84,13 @@ tokio = { version = "1", features = [
   "time",
   "io-util",
 ] }
-# `with_local_recorder`, beside `metrics-util`'s `DebuggingRecorder`: the only
-# way `tests/assembly.rs` can assert that the gauge this service publishes
-# carries `service = "write"`. The FACADE only, and a dev-dependency now — the
-# binary installs the exporter and `yadgar-lifecycle` owns the gauge.
-metrics = "0.25"
+# `metrics-util`'s `DebuggingRecorder`, with `metrics::with_local_recorder`
+# (a normal dependency above): `tests/assembly.rs` asserts the gauge carries
+# `service = "write"`, and `tests/classify.rs` asserts
+# `yadgar_write_misconfigured_total`.
 metrics-util = { version = "0.21", features = ["debugging"] }
-# `tests/service.rs` serves a scripted WriteDbService on loopback and points the
-# real handlers at it, so the codec, the trailers and the Status round-trip are
+# `tests/drain.rs` serves a scripted QueueService and WriteSinkService on
+# loopback and points the real drain at them, so the codec, the trailers and the Status round-trip are
 # exercised rather than stubbed. `TcpListenerStream` is what lets the listener be
 # BOUND before it is served — picking a port and reopening it leaves a window in
 # which something else can take it. Already in the lock file by way of tonic, so

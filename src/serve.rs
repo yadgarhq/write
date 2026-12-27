@@ -1,6 +1,6 @@
 //! The transport this service SERVES on — the other half of [`crate::upstream`].
 //!
-//! `upstream` decides how this service dials `write-db`; this decides what a
+//! `upstream` decides how this service dials `queue`; this decides what a
 //! caller reaching this service gets.
 //!
 //! # The implementation is `yadgar-lifecycle`'s (B-U5, ADR-0846)

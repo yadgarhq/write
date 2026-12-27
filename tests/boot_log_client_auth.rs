@@ -1,5 +1,5 @@
 //! The "write listening" line names which `ClientAuth` mode the listener is
-//! running under (ledger 1422, mirroring write-db#87/db810a3).
+//! running under (ledger 1422, mirroring queue#87/db810a3).
 //!
 //! **WHY A SECOND CASE BESIDE `off`.** A test that only boots with
 //! `LISTEN_TLS_CLIENT_AUTH=off` and asserts the field reads `"off"` stays
@@ -149,7 +149,7 @@ fn a_verifying_listener_reports_its_own_mode() {
     // `cleartext_env` states `LISTEN_TLS_ENABLED=0` and `..CLIENT_AUTH=off`;
     // both are overridden below. `Booted::start` takes the last value for a
     // repeated key (`Command::envs` does), so appending the verifying values
-    // after the cleartext ones is enough — every untouched key (`WRITE_DB_*`,
+    // after the cleartext ones is enough — every untouched key (`QUEUE_*`,
     // `METRICS_LISTEN`) is kept exactly as the fixture states it.
     let mut vars: Vec<(&str, &str)> = cleartext_env();
     vars.extend([
