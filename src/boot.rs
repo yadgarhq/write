@@ -44,6 +44,20 @@ pub fn install_logging() {
         .init();
 }
 
+/// BOUND BEFORE THE LINE IS LOGGED, so "write listening" is true when a reader
+/// sees it: a client (or a test) that connects the moment it reads the line
+/// must not be refused. The server task only ACCEPTS on this listener. A bind
+/// failure (the address held by another process) is named here, with the
+/// wording the server's own error used to carry.
+async fn bind(addr: SocketAddr) -> Result<tokio::net::TcpListener, String> {
+    tokio::net::TcpListener::bind(addr).await.map_err(|e| {
+        format!(
+            "the gRPC server on LISTEN={addr} stopped with an error: {}",
+            refusal(&e)
+        )
+    })
+}
+
 /// EVERYTHING AFTER THE UPSTREAM CHANNELS EXIST: the metrics exporter, the
 /// listener, the write drain, and the bounded shutdown.
 ///
@@ -94,6 +108,8 @@ pub async fn serve_until_drained(
         format!("the SIGTERM and SIGINT handlers could not be installed: {e}. Refusing to start: a server that cannot hear SIGTERM cannot drain, and Kubernetes ends every pod with one")
     })?;
 
+    let listener = bind(addr).await?;
+
     tracing::info!(
         %addr,
         tls = tls.is_some(),
@@ -123,9 +139,12 @@ pub async fn serve_until_drained(
     let draining = tokio::spawn(drain.run(halted));
 
     let (ask_to_stop, stop_requested) = tokio::sync::oneshot::channel();
-    let serving = tokio::spawn(server.add_routes(routes).serve_with_shutdown(addr, async {
-        let _ = stop_requested.await;
-    }));
+    let serving = tokio::spawn(server.add_routes(routes).serve_with_incoming_shutdown(
+        tokio_stream::wrappers::TcpListenerStream::new(listener),
+        async {
+            let _ = stop_requested.await;
+        },
+    ));
     let stop = async {
         tokio::select! {
             () = signals => {}
@@ -134,7 +153,7 @@ pub async fn serve_until_drained(
         let _ = halt.send(true);
     };
     match drain_within(serving, ask_to_stop, stop, DRAIN_BUDGET).await {
-        // NAMED, not a bare `?` (ledger 1333). `serve_with_shutdown`'s error
+        // NAMED, not a bare `?` (ledger 1333). `serve_with_incoming_shutdown`'s error
         // is `tonic::transport::Error`, whose entire `Display` is the two
         // words "transport error" — the bind collision or listener failure
         // underneath it sits one `source()` hop down, reachable only by the
