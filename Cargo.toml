@@ -62,11 +62,15 @@ prost-types = "0.14"
 metrics = "0.25"
 tokio = { version = "1", features = [
   "macros",
+  "net",
   "rt-multi-thread",
   "signal",
   "sync",
   "time",
 ] }
+# `TcpListenerStream`: the listener is bound BEFORE the "write listening" line
+# (src/boot.rs) and handed to the server. Already in the lock file by way of tonic.
+tokio-stream = { version = "0.1", features = ["net"] }
 http = "1"
 thiserror = "2"
 tracing = "0.1"
@@ -95,7 +99,6 @@ metrics-util = { version = "0.21", features = ["debugging"] }
 # BOUND before it is served — picking a port and reopening it leaves a window in
 # which something else can take it. Already in the lock file by way of tonic, so
 # this adds no crate to the dependency graph.
-tokio-stream = { version = "0.1", features = ["net"] }
 # `tests/serve_tls.rs` proves the serving transport with REAL handshakes, so it
 # needs a certificate authority and a server certificate. They are MINTED PER
 # RUN rather than checked in: a fixture key in the repository is a secret in the
