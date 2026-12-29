@@ -130,3 +130,24 @@ async fn the_booted_binary_serves_no_queue_or_sink_rpc() {
     assert_eq!(apply.code(), Code::Unimplemented, "{apply:?}");
     booted.terminate();
 }
+
+/// THE LINE MEANS THE PORT IS BOUND. `write listening` used to be logged before
+/// the server task was spawned, so a client that connected the moment it read
+/// the line could get `ConnectionRefused`. The race is narrow, so one boot
+/// proves little: boot repeatedly and connect with NO retry each time.
+#[test]
+fn the_listening_line_is_never_logged_before_the_port_accepts_a_connection() {
+    for round in 0..25 {
+        let listen = format!("127.0.0.1:{}", free_port());
+        let mut vars = cleartext_env();
+        vars.retain(|(k, _)| *k != "LISTEN");
+        vars.push(("LISTEN", &listen));
+        let mut booted = Booted::start(&vars);
+        booted.wait_until_listening();
+        let connected = std::net::TcpStream::connect(&listen);
+        booted.terminate();
+        connected.unwrap_or_else(|e| {
+            panic!("round {round}: the line was logged but {listen} refused: {e}")
+        });
+    }
+}

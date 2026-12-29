@@ -157,12 +157,15 @@ fn a_bind_failure_names_the_listen_address() {
     vars.push(("LISTEN", listen.as_str()));
 
     let mut booted = Booted::start(&vars);
-    // Fires regardless of whether the real bind that follows succeeds — see
-    // `serve_until_drained`, which logs it before spawning the server task.
-    booted.wait_until_listening();
+    // The listener is bound BEFORE "write listening" is logged (see
+    // `serve_until_drained`), so a failed bind exits without ever logging it.
     let status = booted.wait_for_exit("on its own after the bind failed", MARGIN);
     let seen = booted.seen().join("\n");
     drop(holder);
+    assert!(
+        !seen.contains("\"write listening\""),
+        "a failed bind must not log that the server is listening: {seen}"
+    );
 
     let line = refusal_line(status, &seen);
     assert!(
