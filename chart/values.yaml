@@ -24,8 +24,11 @@ resources:
     # decoded answer is a second copy while it is read. The claim decode limit
     # is `drain.batch` x (4 MiB + 64 KiB) + 64 KiB
     # (`yadgar_write::drain::claim_decode_limit`), so this limit is sized for
-    # two copies of a full batch plus the process. Lower `drain.batch` before
-    # lowering this.
+    # two copies of a full batch plus the process. The schema caps `drain.batch`
+    # at 45, the largest batch whose two copies fit this limit with about 16 MiB
+    # for the process (yaadgaar 1260). Lowering this limit does NOT lower that
+    # cap: lower the cap in `values.schema.json` first, and raise this limit
+    # before raising the cap (2 x batch x 4.0625 MiB + 16 MiB).
     memory: 384Mi
 
 # THE `queue` LOGIC TIER (yadgarhq/queue), which `write` claims jobs from and
@@ -186,7 +189,9 @@ drain:
   # The sleep after a pass that claimed fewer than `batch` jobs. A pass that
   # claimed `batch` jobs starts the next at once.
   pollMilliseconds: 500
-  # `ClaimWritesRequest.limit`, 1-100. Also sizes the claim decode limit and
+  # `ClaimWritesRequest.limit`, 1-45 in this chart (the binary accepts 1-100;
+  # the schema cap keeps two full claims inside `resources.limits.memory`).
+  # Also sizes the claim decode limit and
   # therefore `resources.limits.memory` above.
   batch: 20
   # `ClaimWritesRequest.lease_seconds`, 1-300. `write` stops sending at half

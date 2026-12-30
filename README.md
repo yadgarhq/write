@@ -43,7 +43,11 @@ key or a sink's message (#1247).
 
 **The claim decode limit** is `drain.batch` x (4 MiB + 64 KiB) + 64 KiB. One
 job at the 4,194,304-byte payload bound is already above tonic's default 4 MiB,
-so no batch size keeps a claim under it (#1241 item 2).
+so no batch size keeps a claim under it (#1241 item 2). The chart's schema caps
+`drain.batch` at 45 so two full claims fit `resources.limits.memory` (384Mi) with
+about 16 MiB for the process (yaadgaar 1260). The binary itself still accepts 1-100.
+Raise `resources.limits.memory` to at least `2 x batch x 4.0625 MiB + 16 MiB`
+before raising the cap.
 
 **Scaling** (ADR-1702 QQ7): with `autoscaling.keda.enabled` true (the default)
 the chart renders a KEDA `ScaledObject` on
