@@ -173,7 +173,7 @@ SCHEMA_MINIMUM_ONLY = {"autoscaling.minReplicas": {"minimum": 1}}
 REQUIRED_BOUNDED_INTEGER = {
     "queue.requestTimeoutSeconds": (14, 59),
     "drain.pollMilliseconds": (1, 3600000),
-    "drain.batch": (1, 100),
+    "drain.batch": (1, 45),
     "drain.leaseSeconds": (1, 300),
     "drain.maxAttempts": (1, 50),
     "drain.backoffBaseSeconds": (1, 3600),
@@ -433,6 +433,62 @@ def test_the_request_timeout_is_a_bounded_required_integer():
             "maximum": maximum,
         }, path
         assert leaf_key in cursor.get("required", []), path
+
+
+# ── THE CLAIM MUST FIT THE MEMORY LIMIT (yaadgaar 1260) ─────────────────────
+#
+# A claim holds up to `drain.batch` jobs of up to 4 MiB each, and its decoded
+# answer is held about twice (`yadgar_write::drain::claim_decode_limit`). The
+# schema maximum for `drain.batch` is DERIVED from `resources.limits.memory`:
+# the largest batch whose two copies plus PROCESS_HEADROOM_MIB fit the limit.
+# 384Mi gives 45 (45 x 4.0625 MiB x 2 = 365.6 MiB, 18 MiB left).
+JOB_BYTES = 4_194_304 + 65_536
+ENVELOPE_BYTES = 65_536
+PROCESS_HEADROOM_MIB = 16
+
+
+def decode_limit(batch: int) -> int:
+    return batch * JOB_BYTES + ENVELOPE_BYTES
+
+
+def memory_limit_bytes() -> int:
+    raw = str(load_values()["resources"]["limits"]["memory"])
+    assert raw.endswith(("Mi", "Gi")), f"limits.memory {raw!r} must be in Mi or Gi"
+    return int(raw[:-2]) * 1024 * 1024 * (1024 if raw.endswith("Gi") else 1)
+
+
+def schema_batch_maximum() -> int:
+    return load_schema()["properties"]["drain"]["properties"]["batch"]["maximum"]
+
+
+def test_two_full_claims_at_the_batch_maximum_fit_the_memory_limit():
+    maximum = schema_batch_maximum()
+    assert 2 * decode_limit(maximum) + PROCESS_HEADROOM_MIB * 1024 * 1024 <= memory_limit_bytes(), (
+        "drain.batch maximum is too high for resources.limits.memory: lower the maximum "
+        "or raise the limit in the same change"
+    )
+
+
+def test_the_batch_maximum_is_the_largest_that_fits():
+    # Not lower than needed: a maximum below the derived one refuses a safe batch.
+    over = schema_batch_maximum() + 1
+    assert 2 * decode_limit(over) + PROCESS_HEADROOM_MIB * 1024 * 1024 > memory_limit_bytes()
+
+
+def test_the_shipped_batch_is_inside_the_maximum():
+    assert load_values()["drain"]["batch"] <= schema_batch_maximum()
+
+
+def test_a_batch_above_the_maximum_is_refused_naming_it(tmp_path):
+    result = render("-f", values_file(tmp_path, "b46", {"drain": {"batch": 46}}))
+    assert result.returncode != 0
+    assert "batch" in result.stderr
+
+
+def test_the_batch_maximum_renders(tmp_path):
+    result = render("-f", values_file(tmp_path, "b45", {"drain": {"batch": 45}}))
+    assert result.returncode == 0, result.stderr
+    assert "DRAIN_BATCH" in result.stdout
 
 
 def test_the_boolean_switches_are_typed_boolean():
