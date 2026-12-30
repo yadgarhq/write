@@ -25,9 +25,6 @@ spec:
     name: {{ .Chart.Name }}
   minReplicaCount: {{ .Values.autoscaling.minReplicas | int64 }}
   maxReplicaCount: {{ .Values.autoscaling.maxReplicas | int64 }}
-  # Slow to scale down, quick to scale up: a replica that scales away finishes
-  # its job in flight and settles its unsent jobs DEFERRED, so they wait.
-  cooldownPeriod: 120
   triggers:
     - type: prometheus
       metadata:
