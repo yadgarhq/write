@@ -221,6 +221,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // claim or settle refuses the boot instead, naming the variable.
     let drain_config = DrainConfig::from_env()?;
     let sinks_config = SinksConfig::from_env()?;
+    drain_config.check_lease(&sinks_config, request_timeout)?;
 
     // STEP 2A OF THE ROTATION-KNOB CUT-OVER (ADR-0569, ADR-0570). The document
     // `yadgarhq/config` renders into the `shared` ConfigMap, mounted at

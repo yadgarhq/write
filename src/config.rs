@@ -107,6 +107,44 @@ impl DrainConfig {
     pub fn from_env() -> Result<Self, String> {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
+
+    /// Refuse a lease the worst call can outlive (yaadgaar #1260).
+    ///
+    /// `drain::pass_until` sends a job while less than half the lease has
+    /// passed, so the last send starts at `lease / 2`. That job can wait one
+    /// sink timeout, and its settle one queue timeout. When
+    /// `lease / 2 + sink + queue >= lease`, another replica can reclaim the
+    /// job as a suspect while its owner still works on it. The largest sink
+    /// timeout is the bound, as any sink can take the last send.
+    pub fn check_lease(&self, sinks: &SinksConfig, queue_timeout: Duration) -> Result<(), String> {
+        let (sink_key, sink) = if sinks.wiki.request_timeout > sinks.memory.request_timeout {
+            (
+                "SINKS_WIKI_REQUEST_TIMEOUT_SECONDS",
+                sinks.wiki.request_timeout,
+            )
+        } else {
+            (
+                "SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS",
+                sinks.memory.request_timeout,
+            )
+        };
+        let lease = Duration::from_secs(u64::from(self.lease_seconds));
+        let worst = lease / 2 + sink + queue_timeout;
+        if worst >= lease {
+            return Err(format!(
+                "DRAIN_LEASE_SECONDS ({}) is too short: half of it, plus \
+                 {sink_key} ({}) and QUEUE_REQUEST_TIMEOUT_SECONDS ({}), is {:.1} s, not below \
+                 the lease. The last job sent at half the lease could still be in flight when \
+                 another replica reclaims it. Raise drain.leaseSeconds, or lower \
+                 sinks.<sink>.requestTimeoutSeconds or queue.requestTimeoutSeconds",
+                self.lease_seconds,
+                sink.as_secs(),
+                queue_timeout.as_secs(),
+                worst.as_secs_f64(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl SinkConfig {

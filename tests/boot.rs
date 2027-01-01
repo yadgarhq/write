@@ -151,3 +151,73 @@ fn the_listening_line_is_never_logged_before_the_port_accepts_a_connection() {
         });
     }
 }
+
+fn with(
+    vars: &[(&'static str, &'static str)],
+    set: &[(&'static str, &'static str)],
+) -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<_> = vars
+        .iter()
+        .copied()
+        .filter(|(k, _)| !set.iter().any(|(s, _)| s == k))
+        .collect();
+    out.extend_from_slice(set);
+    out
+}
+
+/// THE LEASE MUST OUTLIVE THE WORST CALL (yaadgaar #1260). The drain sends a
+/// job until half the lease has passed (`drain::pass_until`), so the last
+/// send starts at `lease / 2`. It can then wait one sink timeout, and its
+/// settle one queue timeout. `lease / 2 + sink + queue >= lease` lets another
+/// replica reclaim a job its owner is still settling.
+#[test]
+fn a_lease_no_longer_than_half_a_lease_plus_both_timeouts_refuses_the_boot() {
+    // sink 14 + queue 14 = 28: the boundary lease is 56 (28 + 28 = 56).
+    let vars = with(&cleartext_env(), &[("DRAIN_LEASE_SECONDS", "56")]);
+    let line = refusal_line(&vars, "lease at the boundary");
+    for named in [
+        "DRAIN_LEASE_SECONDS",
+        "SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS",
+        "QUEUE_REQUEST_TIMEOUT_SECONDS",
+    ] {
+        assert!(line.contains(named), "{named} is named: {line}");
+    }
+    assert!(line.contains("56") && line.contains("14"), "{line}");
+    // Well under the boundary refuses too.
+    let vars = with(&cleartext_env(), &[("DRAIN_LEASE_SECONDS", "20")]);
+    refusal_line(&vars, "a 20 s lease");
+}
+
+#[test]
+fn the_largest_sink_timeout_sets_the_lease_bound() {
+    // wiki 20 + queue 14 = 34: the boundary lease is 68.
+    let base = with(
+        &cleartext_env(),
+        &[("SINKS_WIKI_REQUEST_TIMEOUT_SECONDS", "20")],
+    );
+    let vars = with(&base, &[("DRAIN_LEASE_SECONDS", "68")]);
+    let line = refusal_line(&vars, "lease at the boundary of the larger sink");
+    assert!(
+        line.contains("SINKS_WIKI_REQUEST_TIMEOUT_SECONDS"),
+        "{line}"
+    );
+    let vars = with(&base, &[("DRAIN_LEASE_SECONDS", "69")]);
+    let mut booted = Booted::start(&vars);
+    booted.wait_until_listening();
+    booted.terminate();
+}
+
+#[test]
+fn a_lease_one_second_over_the_boundary_boots() {
+    let vars = with(&cleartext_env(), &[("DRAIN_LEASE_SECONDS", "57")]);
+    let mut booted = Booted::start(&vars);
+    booted.wait_until_listening();
+    booted.terminate();
+}
+
+#[test]
+fn the_shipped_defaults_boot() {
+    let mut booted = Booted::start(&cleartext_env());
+    booted.wait_until_listening();
+    booted.terminate();
+}
