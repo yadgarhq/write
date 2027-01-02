@@ -40,10 +40,16 @@ pub struct SinkConfig {
 
 /// The closed sink map: `memory` applies `MEMORY_CREATE`, `wiki` applies
 /// `WIKI_CREATE`. `graph` comes with QU15.
+///
+/// `wiki` is `None` when `SINKS_WIKI_ENABLED` is `false` (`sinks.wiki.enabled`,
+/// yaadgaar 1546): an estate with no `wiki` Service yet must not dial one,
+/// because `yadgar_dial` logs an ERROR on every refresh tick for a host that
+/// has never resolved. A `WIKI_CREATE` job then has no sink and settles
+/// `RETRY` `UNIMPLEMENTED`, counted in `yadgar_write_misconfigured_total`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SinksConfig {
     pub memory: SinkConfig,
-    pub wiki: SinkConfig,
+    pub wiki: Option<SinkConfig>,
 }
 
 /// The value of `key`, or a refusal naming it.
@@ -117,16 +123,14 @@ impl DrainConfig {
     /// job as a suspect while its owner still works on it. The largest sink
     /// timeout is the bound, as any sink can take the last send.
     pub fn check_lease(&self, sinks: &SinksConfig, queue_timeout: Duration) -> Result<(), String> {
-        let (sink_key, sink) = if sinks.wiki.request_timeout > sinks.memory.request_timeout {
-            (
-                "SINKS_WIKI_REQUEST_TIMEOUT_SECONDS",
-                sinks.wiki.request_timeout,
-            )
-        } else {
-            (
+        let (sink_key, sink) = match &sinks.wiki {
+            Some(wiki) if wiki.request_timeout > sinks.memory.request_timeout => {
+                ("SINKS_WIKI_REQUEST_TIMEOUT_SECONDS", wiki.request_timeout)
+            }
+            _ => (
                 "SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS",
                 sinks.memory.request_timeout,
-            )
+            ),
         };
         let lease = Duration::from_secs(u64::from(self.lease_seconds));
         let worst = lease / 2 + sink + queue_timeout;
@@ -180,11 +184,22 @@ impl SinksConfig {
                 "SINKS_MEMORY",
                 "sinks.memory.requestTimeoutSeconds",
             )?,
-            wiki: SinkConfig::from_lookup(
-                &lookup,
-                "SINKS_WIKI",
-                "sinks.wiki.requestTimeoutSeconds",
-            )?,
+            wiki: match required(&lookup, "SINKS_WIKI_ENABLED")?.as_str() {
+                "true" => Some(SinkConfig::from_lookup(
+                    &lookup,
+                    "SINKS_WIKI",
+                    "sinks.wiki.requestTimeoutSeconds",
+                )?),
+                // Its dial knobs are not read: none of them may be required of
+                // an estate that has no wiki.
+                "false" => None,
+                other => {
+                    return Err(format!(
+                        "SINKS_WIKI_ENABLED must be exactly `true` or `false` and is {other:?}. \
+                         The chart renders it from sinks.wiki.enabled"
+                    ))
+                }
+            },
         })
     }
 

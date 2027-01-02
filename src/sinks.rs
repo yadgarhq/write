@@ -68,7 +68,9 @@ pub fn apply_request(job: &WriteJob) -> ApplyQueuedWriteRequest {
 #[derive(Clone)]
 pub struct Sinks {
     pub memory: Sink,
-    pub wiki: Sink,
+    /// `None` when `sinks.wiki.enabled` is false: a `WIKI_CREATE` then has no
+    /// sink, as a target the map does not know has none.
+    pub wiki: Option<Sink>,
 }
 
 impl Sinks {
@@ -78,13 +80,13 @@ impl Sinks {
     pub fn route(&self, target: i32) -> Option<&Sink> {
         match WriteTarget::try_from(target) {
             Ok(WriteTarget::MemoryCreate) => Some(&self.memory),
-            Ok(WriteTarget::WikiCreate) => Some(&self.wiki),
+            Ok(WriteTarget::WikiCreate) => self.wiki.as_ref(),
             _ => None,
         }
     }
 }
 
-/// Dial both sinks, lazily (ADR-0532): a sink that is not up yet costs a
+/// Dial each enabled sink, lazily (ADR-0532): a sink that is not up yet costs a
 /// `RETRY`, not a boot.
 ///
 /// **THE SINKS TAKE THE QUEUE HOP'S TRUST ANCHOR AND CLIENT IDENTITY.** One
@@ -112,8 +114,14 @@ pub async fn connect(
             Ok::<_, yadgar_dial::BalanceError>(Sink::new(channel, sink.request_timeout))
         }
     };
+    let wiki = match &config.wiki {
+        Some(wiki) => Some(dial(wiki).await?),
+        // NOT DIALLED: a host that never resolves makes `yadgar_dial` log an
+        // ERROR every tick (yaadgaar 1546).
+        None => None,
+    };
     Ok(Sinks {
         memory: dial(&config.memory).await?,
-        wiki: dial(&config.wiki).await?,
+        wiki,
     })
 }

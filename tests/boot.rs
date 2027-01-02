@@ -12,7 +12,7 @@ use yadgar_write::pb::yadgar::queueapi::v1::{ApplyQueuedWriteRequest, ClaimWrite
 
 /// Every knob the stage names, and the two it implies (the queue's port and
 /// its request timeout).
-const REQUIRED: [&str; 15] = [
+const REQUIRED: [&str; 16] = [
     "QUEUE_HOST",
     "QUEUE_PORT",
     "QUEUE_REQUEST_TIMEOUT_SECONDS",
@@ -25,6 +25,7 @@ const REQUIRED: [&str; 15] = [
     "SINKS_MEMORY_HOST",
     "SINKS_MEMORY_PORT",
     "SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS",
+    "SINKS_WIKI_ENABLED",
     "SINKS_WIKI_HOST",
     "SINKS_WIKI_PORT",
     "SINKS_WIKI_REQUEST_TIMEOUT_SECONDS",

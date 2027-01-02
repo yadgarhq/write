@@ -95,6 +95,7 @@ pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
         ("SINKS_MEMORY_HOST", "127.0.0.1"),
         ("SINKS_MEMORY_PORT", "50053"),
         ("SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS", "14"),
+        ("SINKS_WIKI_ENABLED", "true"),
         ("SINKS_WIKI_HOST", "127.0.0.1"),
         ("SINKS_WIKI_PORT", "50054"),
         ("SINKS_WIKI_REQUEST_TIMEOUT_SECONDS", "14"),

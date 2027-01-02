@@ -221,12 +221,16 @@ spec:
               value: {{ .Values.sinks.memory.port | int64 | quote }}
             - name: SINKS_MEMORY_REQUEST_TIMEOUT_SECONDS
               value: {{ .Values.sinks.memory.requestTimeoutSeconds | int64 | quote }}
+            - name: SINKS_WIKI_ENABLED
+              value: {{ .Values.sinks.wiki.enabled | quote }}
+            {{- if .Values.sinks.wiki.enabled }}
             - name: SINKS_WIKI_HOST
               value: {{ .Values.sinks.wiki.host | quote }}
             - name: SINKS_WIKI_PORT
               value: {{ .Values.sinks.wiki.port | int64 | quote }}
             - name: SINKS_WIKI_REQUEST_TIMEOUT_SECONDS
               value: {{ .Values.sinks.wiki.requestTimeoutSeconds | int64 | quote }}
+            {{- end }}
             # STATED HERE BECAUSE THE BINARY NO LONGER CARRIES A DEFAULT
             # (ADR-0569). Both used to fall back to a compiled-in value when
             # unset; that fallback is gone, so a value it renders nowhere is a

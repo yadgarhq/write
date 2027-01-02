@@ -120,9 +120,15 @@ REQUIRED_NO_DEFAULT = (
     "tls.clientAuth",
     "autoscaling.prometheusServerAddress",
 )
+# `sinks.wiki.enabled` (yaadgaar 1546) is typed boolean the same way and ships `true`.
 # `autoscaling.keda.enabled` (QU6) is typed boolean like the TLS switches, and
 # unlike them ships a default (`true`, plan "Behaviour (`write`)").
-BOOLEAN_SWITCHES = ("tls.enabled", "queue.tls.enabled", "autoscaling.keda.enabled")
+BOOLEAN_SWITCHES = (
+    "tls.enabled",
+    "queue.tls.enabled",
+    "autoscaling.keda.enabled",
+    "sinks.wiki.enabled",
+)
 
 # THE REQUIRED KEYS THAT SHIP A DEFAULT AND STAY UNTYPED (QU6): the plan makes
 # every `drain.*`, `sinks.*` and `autoscaling.*` knob schema-`required` with its
@@ -136,6 +142,7 @@ REQUIRED_WITH_DEFAULT = (
     "sinks.wiki",
     "sinks.memory.host",
     "sinks.memory.port",
+    "sinks.wiki.enabled",
     "sinks.wiki.host",
     "sinks.wiki.port",
     "autoscaling",

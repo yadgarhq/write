@@ -220,6 +220,12 @@ sinks:
     # call is cut off at this bound and settles `RETRY`.
     requestTimeoutSeconds: 14
   wiki:
+    # `false` leaves the wiki sink undialled and its three knobs below
+    # unrendered: no `wiki` Service exists until wiki P8 (yaadgaar 780), and
+    # `yadgar_dial` logs an ERROR every 5 s for a host that never resolves
+    # (yaadgaar 1546). A `WIKI_CREATE` claimed meanwhile settles `RETRY` and adds
+    # 1 to `yadgar_write_misconfigured_total`: loud, never dropped.
+    enabled: true
     host: wiki
     port: 50052
     requestTimeoutSeconds: 14
