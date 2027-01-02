@@ -50,8 +50,8 @@ yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v
 # Client-side balancing, shared rather than copied. This began life as
 # src/balance.rs here; the gateway needed the identical logic and the invariant
 # is that anything every service needs is implemented once.
-yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.7" }
-yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.7", features = ["grpc"] }
+yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.8" }
+yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.11", features = ["grpc"] }
 # The generated QueueService and WriteSinkService clients (build.rs), as queue
 # generates its pair. The servers are generated too: the test stubs serve them.
 tonic-prost = "0.14"
