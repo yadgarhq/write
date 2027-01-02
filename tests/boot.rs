@@ -4,7 +4,7 @@
 
 mod support;
 
-use support::{cleartext_env, run_to_exit, Booted};
+use support::{cleartext_env, mountinfo, run_to_exit, Booted};
 use tonic::Code;
 use yadgar_write::pb::yadgar::queueapi::v1::queue_service_client::QueueServiceClient;
 use yadgar_write::pb::yadgar::queueapi::v1::write_sink_service_client::WriteSinkServiceClient;
@@ -221,4 +221,29 @@ fn the_shipped_defaults_boot() {
     let mut booted = Booted::start(&cleartext_env());
     booted.wait_until_listening();
     booted.terminate();
+}
+
+/// THE EXIT OF A BOOT MUST NOT WAIT ON THE HOST'S DISK (yaadgaar 1556, found in
+/// recall by 1549). The overlay the rig mounts over `/etc` is flushed to its
+/// upper layer's filesystem when the namespace dies, unless it is `volatile`.
+/// On a busy CI runner that flush outlasted `BOOT_DEADLINE` and refusing boots
+/// failed after printing their `Error: ` line. The flush has no deterministic
+/// trigger here, so this holds the mount option that removes it.
+#[test]
+fn the_rigs_overlay_is_volatile_so_its_teardown_does_not_flush_the_host_disk() {
+    let table = mountinfo();
+    // The host may itself be an overlay (a container runner): take the mount
+    // on `/etc`, the fifth field, which is the rig's.
+    let line = table
+        .lines()
+        .rfind(|l| l.split(' ').nth(4) == Some("/etc") && l.contains(" - overlay overlay "))
+        .unwrap_or_else(|| panic!("no overlay mount on /etc in:\n{table}"));
+    // Older kernels show the flag as `volatile`, newer ones as `fsync=volatile`.
+    let super_options = line.rsplit(" - overlay overlay ").next().unwrap();
+    assert!(
+        super_options
+            .split(',')
+            .any(|o| o == "volatile" || o == "fsync=volatile"),
+        "the overlay must be mounted `volatile`: {super_options}"
+    );
 }
