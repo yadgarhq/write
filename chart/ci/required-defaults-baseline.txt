@@ -39,6 +39,7 @@ sinks.memory.host  # ADR-1140 unclassified: new in QU6 (yaadgaar 863): plans/the
 sinks.memory.port  # ADR-1140 unclassified: new in QU6 (yaadgaar 863): plans/the-queue-module.md makes it schema-required WITH the stated value; classifying it is queue P5 (yaadgaar 854)
 sinks.memory.requestTimeoutSeconds  # ADR-1140 unclassified: new in QU6 (yaadgaar 863): plans/the-queue-module.md makes it schema-required WITH the stated value; classifying it is queue P5 (yaadgaar 854)
 sinks.wiki  # ADR-1140 unclassified: a mapping the schema requires (QU6) so a values file that nulls the block is refused naming it; the block is not a knob
+sinks.wiki.enabled  # ADR-1140 unclassified: new in yaadgaar 1546: a switch that defaults true to keep today's behaviour; the parent sets it false until wiki deploys
 sinks.wiki.host  # ADR-1140 unclassified: new in QU6 (yaadgaar 863): plans/the-queue-module.md makes it schema-required WITH the stated value; classifying it is queue P5 (yaadgaar 854)
 sinks.wiki.port  # ADR-1140 unclassified: new in QU6 (yaadgaar 863): plans/the-queue-module.md makes it schema-required WITH the stated value; classifying it is queue P5 (yaadgaar 854)
 sinks.wiki.requestTimeoutSeconds  # ADR-1140 unclassified: new in QU6 (yaadgaar 863): plans/the-queue-module.md makes it schema-required WITH the stated value; classifying it is queue P5 (yaadgaar 854)

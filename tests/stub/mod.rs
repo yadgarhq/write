@@ -346,7 +346,16 @@ pub async fn drain(
 ) -> Drain {
     let sinks = Sinks {
         memory: Sink::new(channel(memory_port).await, SINK_TIMEOUT),
-        wiki: Sink::new(channel(wiki_port).await, SINK_TIMEOUT),
+        wiki: Some(Sink::new(channel(wiki_port).await, SINK_TIMEOUT)),
+    };
+    Drain::new(channel(queue_port).await, SINK_TIMEOUT, sinks, config)
+}
+
+/// A drain whose wiki sink is disabled (`SINKS_WIKI_ENABLED=false`).
+pub async fn drain_without_wiki(queue_port: u16, memory_port: u16, config: DrainConfig) -> Drain {
+    let sinks = Sinks {
+        memory: Sink::new(channel(memory_port).await, SINK_TIMEOUT),
+        wiki: None,
     };
     Drain::new(channel(queue_port).await, SINK_TIMEOUT, sinks, config)
 }

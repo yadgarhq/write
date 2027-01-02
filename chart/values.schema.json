@@ -100,6 +100,9 @@
         },
         "wiki": {
           "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
             "host": {},
             "port": {},
             "requestTimeoutSeconds": {
@@ -108,7 +111,7 @@
               "maximum": 59
             }
           },
-          "required": ["host", "port", "requestTimeoutSeconds"],
+          "required": ["enabled", "host", "port", "requestTimeoutSeconds"],
           "additionalProperties": false
         }
       },

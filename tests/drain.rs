@@ -525,3 +525,44 @@ fn the_claim_decode_limit_covers_a_full_batch_at_the_payload_bound() {
         "above tonic's default"
     );
 }
+
+/// A disabled wiki sink (`SINKS_WIKI_ENABLED=false`, yaadgaar 1546) is not a
+/// silent drop: a `WIKI_CREATE` claimed with no wiki sink settles `RETRY`
+/// `UNIMPLEMENTED` and adds 1 to `yadgar_write_misconfigured_total`, while a
+/// `MEMORY_CREATE` in the same pass is still applied.
+#[test]
+fn a_wiki_create_with_the_wiki_sink_disabled_retries_loud_and_memory_still_applies() {
+    let mut counted = 0;
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let outcomes = metrics::with_local_recorder(&recorder, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let log = new_log();
+                let jobs = vec![job("w1", WriteTarget::WikiCreate, 1), job("m1", MEMORY, 1)];
+                let (queue, seen) = stub::queue(vec![jobs], &log).await;
+                let memory = stub::sink("memory", always(Answer::ok()), &log).await;
+                let mut drain = stub::drain_without_wiki(queue, memory.port, stub::config()).await;
+                drain.pass().await.expect("the claim is answered");
+                let outcomes = seen.lock().unwrap().outcomes();
+                outcomes
+            })
+    });
+    for (key, _, _, value) in snapshotter.snapshot().into_vec() {
+        if key.key().name() == MISCONFIGURED {
+            if let DebugValue::Counter(n) = value {
+                counted = n;
+            }
+        }
+    }
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert_eq!(outcomes[0].job_id, "w1");
+    assert_eq!(outcomes[0].kind, SettleKind::Retry as i32, "{outcomes:?}");
+    assert_eq!(outcomes[0].reason, "UNIMPLEMENTED");
+    assert_eq!(outcomes[1].job_id, "m1");
+    assert_eq!(outcomes[1].kind, SettleKind::Applied as i32);
+    assert_eq!(counted, 1, "the misconfigured counter");
+}

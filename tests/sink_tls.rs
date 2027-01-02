@@ -129,7 +129,7 @@ async fn the_sinks_present_the_write_caller_leaf_and_verify_their_own_host() {
     };
     let config = SinksConfig {
         memory: sink(memory.port),
-        wiki: sink(wiki.port),
+        wiki: Some(sink(wiki.port)),
     };
     let sinks = yadgar_write::sinks::connect(&config, Some(&queue_tls))
         .await
